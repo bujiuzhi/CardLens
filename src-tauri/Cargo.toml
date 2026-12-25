@@ -1,6 +1,6 @@
 [package]
 name = "cardlens"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 
@@ -32,3 +32,7 @@ objc2-screen-capture-kit = { version="0.3", default-features=false, features= ["
 
 [profile.dev.package.cardlens]
 opt-level = 2
+
+[dev-dependencies]
+minisign-verify = "0.3.2"
+tempfile = "3"

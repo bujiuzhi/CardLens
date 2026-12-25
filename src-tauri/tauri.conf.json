@@ -17,7 +17,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczMEE2NjQzODI3Rjc3N0UKUldSK2QzK0NRMllLY3h6WDZ2UWNFMWl6SFVZN2xuNDFheURLYklPNXY5bVhKcWdxU2NkcVFaTkUK",
       "requireSignedVersion": true,
       "endpoints": ["https://api.github.com/repos/bujiuzhi/CardLens/releases/latest"]
     }

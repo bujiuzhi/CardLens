@@ -417,11 +417,12 @@ dependencies = [
 
 [[package]]
 name = "cardlens"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "block2",
  "image",
+ "minisign-verify",
  "objc2",
  "objc2-app-kit",
  "objc2-core-graphics",
@@ -438,6 +439,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "xcap",
 ]
 

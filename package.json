@@ -1,6 +1,6 @@
 {
   "name": "cardlens",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "accept:desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --example desktop --features tauri/custom-protocol",
     "accept:macos": "bash tools/accept-macos.sh",
     "accept:upgrade": "npm run build && python3 tools/accept-upgrade.py",
-    "package:update": "node tools/package-update.mjs"
+    "package:update": "node tools/package-update.mjs",
+    "release:mac": "python3 tools/release-mac.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
