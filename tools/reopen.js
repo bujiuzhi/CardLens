@@ -39,9 +39,32 @@
         [...document.querySelectorAll("button")].find(
           (b) => b.textContent.trim() === text,
         );
-      const quick = "用配置识别 · " + names[0];
+      const quick = "选择窗口";
       await wait(() => byText(quick) && !byText(quick).disabled);
+      const y = document
+        .querySelector(".stock-blocks")
+        .getBoundingClientRect().top;
       byText(quick).click();
+      await wait(() => byText("CardLens Sample"));
+      if (
+        document.querySelector(
+          ".source-menu input,.source-menu .profile-choices,.working",
+        ) ||
+        document.querySelector(".stock-blocks").getBoundingClientRect().top !==
+          y
+      )
+        throw Error();
+      byText(quick).click();
+      await wait(() => !document.querySelector(".source-menu"));
+      byText("设置").click();
+      await wait(() => document.querySelector(".advanced-link"));
+      document.querySelector(".advanced-link").click();
+      const saved = () =>
+        [...document.querySelectorAll(".source-hub .row")].find((b) =>
+          b.textContent.startsWith(names[0]),
+        );
+      await wait(saved);
+      saved().click();
       step = 12;
       await wait(
         () => byText("CardLens Sample") && !byText("CardLens Sample").disabled,
@@ -53,6 +76,14 @@
         [...document.querySelectorAll(".hit")]
           .map((el) => el.textContent)
           .join(" ") !== "♥A ♦A"
+      )
+        throw Error();
+      // 原生验收加载生产构建，校准和模板可用，调试入口不得显示。
+      if (
+        ["导入截图", "采集序列", "回放", "测试识别"].some(byText) ||
+        document.querySelector('input[type="file"],.transport') ||
+        document.querySelector("header nav [aria-current]")?.textContent !==
+          "设置"
       )
         throw Error();
       step = 14;

@@ -14,14 +14,16 @@
     (
       await wait(() =>
         [...document.querySelectorAll("button:enabled")].find(
-          (b) => b.textContent.trim() === name,
+          (b) =>
+            b.textContent.trim() === name ||
+            b.getAttribute("aria-label") === name,
         ),
       )
     ).click();
   try {
     if ((await invoke("profiles")).length) throw Error();
     step = 1;
-    await click("选择窗口或屏幕");
+    await click("选择窗口");
     step = 2;
     await click("掼蛋");
     step = 3;
@@ -30,7 +32,10 @@
         document.querySelector(".hit,.match-note") ||
         document.body.innerText.includes("对照原图"),
     );
-    if (!document.querySelector(".match-note")) await click("游戏配置");
+    if (!document.querySelector(".match-note")) {
+      await click("设置");
+      await click("高级识别");
+    }
     await wait(() => document.querySelector(".match-note"));
     step = 4;
     const rows = [...document.querySelectorAll("aside .row span")].map(

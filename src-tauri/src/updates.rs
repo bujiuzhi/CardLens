@@ -57,39 +57,109 @@ fn compare(current: &Version, release: &Release) -> Result<Status, &'static str>
     }
 }
 
-async fn latest() -> Result<Option<Release>, &'static str> {
-    let api = format!("{API}/repos/{REPO}");
-    let client = Client::builder()
+fn release_client() -> Result<Client, &'static str> {
+    Client::builder()
         .user_agent("CardLens")
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(8))
         .build()
-        .map_err(|_| NETWORK)?;
+        .map_err(|_| NETWORK)
+}
+
+async fn latest(current: &Version) -> Result<Option<Release>, &'static str> {
+    let client = release_client()?;
+    let api = format!("{API}/repos/{REPO}");
     let response = client
         .get(format!("{api}/releases/latest"))
         .send()
         .await
-        .map_err(|_| NETWORK)?;
-    match response.status() {
-        StatusCode::OK => {
-            let release = response.json::<Release>().await.map_err(|_| INVALID)?;
-            Ok(Some(release))
+        .ok();
+    resolve_latest(&client, current, response).await
+}
+
+async fn resolve_latest(
+    client: &Client,
+    current: &Version,
+    response: Option<reqwest::Response>,
+) -> Result<Option<Release>, &'static str> {
+    if let Some(response) = response {
+        match response.status() {
+            StatusCode::OK => {
+                return response
+                    .json::<Release>()
+                    .await
+                    .map(Some)
+                    .map_err(|_| INVALID)
+            }
+            StatusCode::NOT_FOUND => {
+                // 私有、已删除和从未发布都会返回 404，单独确认仓库可见性。
+                let repo = client
+                    .get(format!("{API}/repos/{REPO}"))
+                    .send()
+                    .await
+                    .map_err(|_| NETWORK)?;
+                return if repo.status() == StatusCode::OK {
+                    Ok(None)
+                } else {
+                    Err(UNAVAILABLE)
+                };
+            }
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => (),
+            status if status.is_server_error() => (),
+            _ => return Err(UNAVAILABLE),
         }
-        StatusCode::NOT_FOUND => {
-            // 私有、已删除和从未发布都会返回 404，单独确认仓库可见性。
-            let repo = client.get(api).send().await.map_err(|_| NETWORK)?;
-            if repo.status() == StatusCode::OK {
-                Ok(None)
-            } else {
-                Err(UNAVAILABLE)
+    }
+    // API 不可用时读取官方 Latest 跳转，不跟随跳转，也不从网页解析任意下载地址。
+    let page = client
+        .get(format!("{HOST}/{REPO}/releases/latest"))
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    if !page.status().is_redirection() {
+        return Err("暂时无法检查更新，请稍后重试或查看发行页。");
+    }
+    let location = page
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or(INVALID)?;
+    let mut release = from_location(location)?;
+    if matches!(compare(current, &release)?, Status::Available { .. }) {
+        if let Some(name) = artifact() {
+            // 仅新版需要核实附件。HEAD 不下载更新包，安装仍走原有签名和版本校验。
+            for name in [format!("{name}.sig"), name] {
+                let response = client
+                    .head(asset_url(&release, &name))
+                    .send()
+                    .await
+                    .map_err(|_| NETWORK)?;
+                match response.status() {
+                    StatusCode::OK | StatusCode::FOUND => release.assets.push(Asset { name }),
+                    StatusCode::NOT_FOUND => break,
+                    _ => return Err(UNAVAILABLE),
+                }
             }
         }
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
-            Err("GitHub 暂时限制了请求，请稍后重试。")
-        }
-        _ => Err(UNAVAILABLE),
     }
+    Ok(Some(release))
+}
+
+fn from_location(location: &str) -> Result<Release, &'static str> {
+    let prefix = format!("/{REPO}/releases/tag/");
+    let tag = location
+        .strip_prefix(HOST)
+        .unwrap_or(location)
+        .strip_prefix(&prefix)
+        .ok_or(INVALID)?;
+    Ok(Release {
+        tag_name: tag.to_owned(),
+        ..Release::default()
+    })
+}
+
+fn asset_url(r: &Release, name: &str) -> String {
+    format!("{HOST}/{REPO}/releases/download/{}/{name}", r.tag_name)
 }
 
 fn artifact() -> Option<String> {
@@ -108,10 +178,7 @@ fn package(r: &Release) -> Option<String> {
     if !has(&name) || !has(&format!("{name}.sig")) {
         return None;
     }
-    Some(format!(
-        "{HOST}/{REPO}/releases/download/{}/{name}",
-        r.tag_name
-    ))
+    Some(asset_url(r, &name))
 }
 
 fn supported(app: &AppHandle) -> bool {
@@ -139,7 +206,7 @@ fn supported(app: &AppHandle) -> bool {
 #[tauri::command]
 pub async fn check_update(app: AppHandle) -> Result<serde_json::Value, String> {
     let current = &app.package_info().version;
-    let release = latest().await?;
+    let release = latest(current).await?;
     let result = match &release {
         Some(r) => compare(current, r)?,
         None => Status::Empty,
@@ -189,7 +256,7 @@ pub async fn install_update(
         });
     };
     send("checking", 0, None);
-    let release = latest().await?.ok_or(MISSING)?;
+    let release = latest(&app.package_info().version).await?.ok_or(MISSING)?;
     if compare(&app.package_info().version, &release)?
         != (Status::Available {
             version: version.clone(),
@@ -266,6 +333,49 @@ pub async fn open_release() -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn fallback_only_accepts_repo_stable_tags() {
+        let current = Version::new(0, 1, 1);
+        let check = |location: &str| compare(&current, &from_location(location)?);
+        assert_eq!(
+            check(&format!("/{REPO}/releases/tag/v0.1.1")),
+            Ok(Status::Current)
+        );
+        for location in [
+            format!("https://example.org/{REPO}/releases/tag/v9.0.0"),
+            format!("{HOST}/other/repo/releases/tag/v9.0.0"),
+            format!("{HOST}/{REPO}/releases/tag/v9.0.0-beta"),
+            format!("{HOST}/{REPO}/releases/tag/v9.0.0/other"),
+        ] {
+            assert_eq!(check(&location), Err(INVALID));
+        }
+    }
+
+    #[test]
+    #[ignore = "模拟 API 受限，联网验证真实 GitHub 发行页和本机附件"]
+    fn public_fallback() {
+        tauri::async_runtime::block_on(async {
+            let client = release_client().unwrap();
+            for code in [403, 429] {
+                let response = tauri::http::Response::builder()
+                    .status(code)
+                    .body("")
+                    .unwrap();
+                let current = Version::new(0, 1, 0);
+                let r = resolve_latest(&client, &current, Some(response.into()))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    compare(&current, &r),
+                    Ok(Status::Available { .. })
+                ));
+                assert!(package(&r).is_some());
+                println!("API {code} -> {}", r.tag_name);
+            }
+        });
+    }
+
+    #[test]
     fn needs_matching_pair() {
         let name = artifact().unwrap();
         let mut r = Release {
@@ -314,7 +424,7 @@ mod tests {
     #[test]
     #[ignore = "需要联网访问 GitHub 公开 API"]
     fn public_endpoint() {
-        if let Some(r) = tauri::async_runtime::block_on(latest()).unwrap() {
+        if let Some(r) = tauri::async_runtime::block_on(latest(&Version::new(0, 1, 0))).unwrap() {
             compare(&Version::new(0, 1, 0), &r).unwrap();
         }
     }

@@ -1,6 +1,7 @@
 use crate::{
     capture,
     ledger::{Cards, Game, Play, RANKS},
+    rounds::{self, Cues, Follow},
     storage::Profile,
     vision::{self, Patterns},
 };
@@ -54,7 +55,7 @@ impl Table {
     pub(crate) fn begin_update(&self) -> Result<UpdateLease<'_>, String> {
         let mut inner = self.0.lock().unwrap();
         if inner.game.is_some() {
-            return Err("请先结束并重置本局，再更新。".into());
+            return Err("请先结束本局再更新。".into());
         }
         if inner.update.is_some() {
             return Err("更新正在进行，请勿重复安装。".into());
@@ -98,20 +99,29 @@ impl Scanner {
     fn scan(
         &self,
         cache: &mut Option<(image::RgbImage, [Cards; 4])>,
-    ) -> Result<[Cards; 4], String> {
+        check: bool,
+        waiting: bool,
+    ) -> Result<([Cards; 4], Option<Cues>, Cards), String> {
         if self.source.starts_with("m-") {
             capture::check_overlap(&self.source, self.config.rect)?;
         }
         let frame = capture::grab(&self.source)?;
         let p = &self.config;
         if [frame.width(), frame.height()] != p.size {
-            return Err("来源尺寸已变化，请重新校准".into());
+            return Err("游戏窗口大小变了，请重新框选牌桌。".into());
         }
         let (x, y, w, h) = p.rect.pixels(frame.width(), frame.height())?;
         let crop = image::imageops::crop_imm(&frame, x, y, w, h).to_image();
         let rgb = image::DynamicImage::ImageRgba8(crop).into_rgb8();
         if rgb.as_raw().iter().step_by(13).all(|v| *v < 9) {
-            return Err("选区黑屏，请核对来源".into());
+            return Err("看不到游戏画面，请重新选择窗口。".into());
+        }
+        let cues = check.then(|| rounds::read(&rgb, waiting));
+        let mut hand = Cards::default();
+        if waiting && cues.is_some_and(|c| !c.settled && c.exchange.is_none()) {
+            for hit in vision::detect(&rgb, &p.regions[..1], &self.patterns, 0)? {
+                hand.add_label(&hit.label)?;
+            }
         }
         // 静止区域复用结果，仍送入稳定帧判定。背景动画和手牌变化无需重新匹配。
         if let Some((previous, cards)) = cache {
@@ -126,7 +136,7 @@ impl Scanner {
                 })
             });
             if unchanged {
-                return Ok(*cards);
+                return Ok((*cards, cues, hand));
             }
         }
         let mut result = [Cards::default(); 4];
@@ -134,7 +144,7 @@ impl Scanner {
             result[hit.region - 1].add_label(&hit.label)?;
         }
         *cache = Some((rgb, result));
-        Ok(result)
+        Ok((result, cues, hand))
     }
 }
 
@@ -156,7 +166,9 @@ impl Inner {
         if let Some(tray) = app.tray_by_id("cardlens") {
             let status = match self.game.as_ref() {
                 None => "待机",
+                Some(g) if g.auto_hold => "待核对",
                 Some(g) if g.paused => "已暂停",
+                Some(g) if g.waiting.is_some() => "等下一局",
                 Some(g) if g.live => "采集中",
                 Some(_) => "手动记牌",
             };
@@ -175,8 +187,16 @@ impl Inner {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    Adjust {
+        rank: usize,
+        offset: [i8; 5],
+    },
     Start {
+        #[serde(default)]
+        adjustments: Vec<(usize, [i8; 5])>,
         hand: Cards,
+        #[serde(default)]
+        continuous: bool,
         level: usize,
         source: Option<String>,
         profile: Option<Box<Profile>>,
@@ -187,6 +207,9 @@ pub enum Action {
     },
     Pause,
     Resume,
+    Resolve {
+        play: Play,
+    },
     Undo,
     Edit {
         id: Option<usize>,
@@ -223,6 +246,8 @@ pub async fn table_action(
 fn monitor(app: AppHandle, scanner: Arc<Scanner>) {
     let table = app.state::<Table>();
     let mut cache = None;
+    let mut follow = Follow::default();
+    let mut tick = 0u32;
     loop {
         let now = Instant::now();
         let revision = {
@@ -237,18 +262,45 @@ fn monitor(app: AppHandle, scanner: Arc<Scanner>) {
             inner
                 .game
                 .as_ref()
-                .filter(|g| !g.paused)
-                .map(|_| inner.revision)
+                .filter(|g| !g.paused || g.auto_hold)
+                .map(|g| (inner.revision, g.continuous, g.waiting.is_some()))
         };
-        if let Some(revision) = revision {
-            let result = scanner.scan(&mut cache);
+        if let Some((revision, continuous, waiting)) = revision {
+            // 正常出牌按原频率采样，阶段文字降低频率读取，不阻塞界面。
+            let result = scanner.scan(
+                &mut cache,
+                continuous && (waiting || tick % 4 == 0),
+                waiting,
+            );
+            tick = tick.wrapping_add(1);
             let mut inner = table.0.lock().unwrap();
             if revision == inner.revision {
                 if let Some(g) = inner.game.as_mut() {
                     let changed = match result {
-                        Ok(frame) => g.observe(frame),
+                        Ok((frame, cues, hand)) => {
+                            let transition = continuous && follow.step(g, cues, hand, frame);
+                            if transition
+                                || g.waiting.is_some()
+                                || g.paused
+                                || cues.is_some_and(|c| c.settled)
+                            {
+                                transition
+                            } else {
+                                let changed = g.observe_frame(frame, scanner.patterns.is_empty());
+                                // 自动纠错停扣牌但允许监听结算。用户主动暂停始终停止采集。
+                                if g.paused && continuous {
+                                    if g.left.iter().filter(|n| **n == 0).count() >= 3 {
+                                        g.wait_round("等待下一局");
+                                    } else {
+                                        g.auto_hold = true;
+                                    }
+                                }
+                                changed
+                            }
+                        }
                         Err(msg) => {
                             g.pause(&msg);
+                            g.capture_issue = true;
                             true
                         }
                     };
@@ -259,6 +311,7 @@ fn monitor(app: AppHandle, scanner: Arc<Scanner>) {
             }
         } else {
             cache = None;
+            follow = Follow::default();
         }
         std::thread::sleep(Duration::from_millis(200).saturating_sub(now.elapsed()));
     }
@@ -267,8 +320,8 @@ pub fn pause(app: &AppHandle) {
     let table = app.state::<Table>();
     let mut inner = table.0.lock().unwrap();
     if let Some(g) = inner.game.as_mut() {
-        if !g.paused {
-            g.pause("已暂停，请核对并补录");
+        if !g.paused || g.auto_hold {
+            g.stop_capture();
             inner.notify(app);
         }
     }
@@ -282,7 +335,9 @@ impl Inner {
         let mut start = false;
         match action {
             Action::Start {
+                adjustments,
                 hand,
+                continuous,
                 level,
                 source,
                 profile,
@@ -291,8 +346,13 @@ impl Inner {
                     return Err("请先结束当前牌局".into());
                 }
                 let mut game = Game::new(hand, level, source.is_some())?;
+                for (rank, offset) in adjustments {
+                    game.adjust(rank, offset)?;
+                }
                 if let Some(source) = source {
                     let config = *profile.ok_or("请先确认牌桌范围")?;
+                    game.continuous =
+                        continuous && cfg!(target_os = "macos") && config.templates.is_empty();
                     self.scanner = Some(Scanner::bind(source, config, &mut game)?);
                     start = true;
                 }
@@ -303,8 +363,13 @@ impl Inner {
                 if !game.paused {
                     return Err("请先暂停，再更换采集区域".into());
                 }
+                let continuous = game.continuous && profile.templates.is_empty();
                 self.scanner = Some(Scanner::bind(source, *profile, game)?);
-                game.pause("已切换来源，核对暂停期间的出牌后继续");
+                game.continuous = continuous;
+                if !continuous {
+                    game.waiting = None;
+                }
+                game.pause("已换好画面，请补上暂停时漏记的牌。");
                 start = true;
             }
             Action::Reset => {
@@ -313,27 +378,37 @@ impl Inner {
             }
             action => {
                 let g = self.game.as_mut().ok_or("请先确认开局")?;
+                if g.waiting.is_some() && !matches!(action, Action::Pause | Action::Resume) {
+                    return Err("正在等待新一局，上局记录仅供查看。".into());
+                }
                 match action {
-                    Action::Pause => g.pause("已暂停，请核对漏牌并补录"),
+                    Action::Pause => g.stop_capture(),
                     Action::Resume => {
-                        if g.left.iter().filter(|n| **n == 0).count() >= 3 {
-                            return Err("本局已结束，请重置或修正记录".into());
+                        if g.waiting.is_none() && g.left.iter().filter(|n| **n == 0).count() >= 3 {
+                            return Err("三家已出完，请结束本局或修正记录".into());
                         }
                         g.resume()
                     }
+                    Action::Resolve { play } => g.resolve(play)?,
+                    Action::Adjust { rank, offset } => g.adjust(rank, offset)?,
                     Action::Undo => {
-                        g.undo()?;
-                        if g.live {
+                        if !g.undo()? && g.live {
                             g.pause("已撤销，请核对牌面后继续")
                         }
                     }
                     Action::Edit { id, play } => {
                         g.edit(id, play, false)?;
                         if g.live {
-                            g.pause("已更新记录，请核对牌面后继续")
+                            g.pause("记录已改好，可以继续记牌。")
                         }
                     }
                     _ => unreachable!(),
+                }
+                if g.continuous
+                    && g.waiting.is_none()
+                    && g.left.iter().filter(|n| **n == 0).count() >= 3
+                {
+                    g.wait_round("等待下一局");
                 }
             }
         }
@@ -366,6 +441,8 @@ mod tests {
         };
         let mut table = Inner::default();
         let action = Action::Start {
+            adjustments: Default::default(),
+            continuous: false,
             hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 .try_into()
                 .unwrap(),
@@ -388,6 +465,8 @@ mod tests {
     fn update_and_game_exclude_each_other() {
         let table = Table::default();
         let start = || Action::Start {
+            adjustments: Default::default(),
+            continuous: false,
             hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 .try_into()
                 .unwrap(),

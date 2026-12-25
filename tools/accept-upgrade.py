@@ -125,10 +125,14 @@ def prepare(tmp, origin):
     )
     shutil.copytree(ROOT / "dist", tmp / "dist")
     # 使用开发依赖缓存，只对本测试应用模拟客户构建的断言配置。
-    with (src / "Cargo.toml").open("a") as f:
-        f.write(
-            "\ndebug-assertions = false\n[[bin]]\nname='cardlens-qa'\npath='src/main.rs'\n"
-        )
+    manifest = src / "Cargo.toml"
+    cargo = manifest.read_text()
+    profile = "[profile.dev.package.cardlens]"
+    assert cargo.count(profile) == 1, "找不到验收应用的编译配置"
+    manifest.write_text(
+        cargo.replace(profile, profile + "\ndebug-assertions = false")
+        + "\n[[bin]]\nname='cardlens-qa'\npath='src/main.rs'\n"
+    )
     updates = src / "src/updates.rs"
     s = (
         updates.read_text()

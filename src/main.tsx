@@ -1,9 +1,12 @@
+/// <reference types="vite/client" />
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Snip } from "./Snip";
 import { Selection, full, style, type Rect } from "./Selection";
 import {
   crop,
+  load,
   layout,
   suggestedLayout,
   names,
@@ -21,6 +24,9 @@ import "./style.css";
 import {
   Counter,
   Opening,
+  recordFrame,
+  type Adjustments,
+  type Readings,
   handFrom,
   Running,
   Settings,
@@ -30,21 +36,44 @@ import {
   type Profile,
 } from "./Table";
 
-type Source = { name: string; key: string };
+import {
+  Hint,
+  MainNavigation,
+  PickTable,
+  WindowPicker,
+  type Source,
+} from "./Controls";
+type Page = "cards" | "advanced" | "settings";
 type Edit = "table" | "corner" | number;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type RoundHint = {
+  level: number | null;
+  settled: boolean;
+  exchange: string | null;
+  playable: boolean;
+};
 function App() {
   const table = useTable();
-  const [page, go] = useState(0);
+  const [page, go] = useState<Page>("cards");
+  // 跨页保留已见出牌的证据，避免牌面清空时误以为刚发牌。
+  const [adjustments, setAdjustments] = useState<Adjustments>({});
+  const [readings, setReadings] = useState<Readings>();
+  const [seenPlay, setSeenPlay] = useState(false);
+  const [phase, setPhase] = useState("");
+  const [roundMode, setRoundMode] = useState(false);
+  const manualLevel = useRef(false);
+  const [automatic, allowAuto] = useState(false);
   const [manual, setManual] = useState(false);
-  const [quick, setQuick] = useState("");
   const [appliedHits, markApplied] = useState<Hit[]>();
   const [activeName, setActiveName] = useState("");
   const [notice, hint] = useState("");
   const [dirty, setDirty] = useState(false);
   const [discard, allowDiscard] = useState(false);
-  const [sourceSearch, filter] = useState("");
-  const [returnTo, setReturnTo] = useState(0);
+  const [watching, watch] = useState(false);
+  const autoHand = useRef(true);
+  const previewBusy = useRef(false);
+  const [previewError, setPreviewError] = useState("");
+  const [returnTo, setReturnTo] = useState<Page>("cards");
   useEffect(() => {
     if (isTauri())
       invoke<string[]>("profiles")
@@ -67,17 +96,25 @@ function App() {
   }, []);
   useEffect(() => {
     if (!table.game && table.revision > 0) {
-      go(0);
-      setManual(true);
+      go("cards");
+      watch(false);
+      autoHand.current = true;
+      setManual(false);
+      allowAuto(false);
+      setSeenPlay(false);
+      setReadings(undefined);
+      setAdjustments({});
       markApplied(undefined);
       choose(2);
+      manualLevel.current = false;
+      setPhase("");
+      setRoundMode(false);
       changeHand(ranks.map(() => 0));
       show({});
     }
   }, [table.game, table.revision]);
 
-  const [sources, list] = useState<Source[]>([]),
-    [source, bind] = useState<Source>();
+  const [source, bind] = useState<Source>();
   const [frames, setFrames] = useState<Frame[]>([]),
     [index, seek] = useState(0);
   const [regions, calibrate] = useState(layout),
@@ -108,7 +145,112 @@ function App() {
   const profile = binding.current
     ? { ...binding.current, regions, templates, name: profileName.trim() }
     : undefined;
-  function navigate(i: number) {
+  // 预览仅保留最新一帧；确认开局后全部交给原生记账循环。编辑、弹窗和切源时丢弃迟到结果。
+  const preview =
+    watching &&
+    !!source &&
+    !table.game &&
+    !table.pending &&
+    !locked &&
+    page !== "settings" &&
+    frames.length === 1;
+  useEffect(() => {
+    const current = binding.current;
+    if (!preview || !source || !current) return;
+    let cancelled = false;
+    let timer: number;
+    let settlement = 0;
+    let between = false;
+    const tick = async () => {
+      if (cancelled) return;
+      if (
+        document.hidden ||
+        document.querySelector("dialog[open]") ||
+        previewBusy.current
+      ) {
+        timer = window.setTimeout(tick, 400);
+        return;
+      }
+      previewBusy.current = true;
+      const started = performance.now();
+      try {
+        let fresh: Frame,
+          found: Hit[],
+          cues: RoundHint | null = null;
+        if (!templates.length && page === "cards" && autoHand.current) {
+          const [url, matches, hints] = await invoke<
+            [string, Hit[], RoundHint | null]
+          >("preview_table", {
+            source: source.key,
+            crop: current.rect,
+            size: current.size,
+            regions,
+          });
+          fresh = { url, width: frames[0].width, height: frames[0].height };
+          found = matches;
+          cues = hints;
+        } else {
+          fresh = await snapshot(source.key, current.rect, current.size);
+          if (cancelled) return;
+          found = await recognize(fresh.url, regions, templates);
+        }
+        if (cancelled || document.querySelector("dialog[open]")) return;
+        setFrames([fresh]);
+        show({ 0: found });
+        setRoundMode(!!cues);
+        settlement = cues?.settled ? settlement + 1 : 0;
+        if (settlement >= 2 || cues?.exchange) {
+          between = true;
+          manualLevel.current = false;
+          setSeenPlay(false);
+          setReadings(undefined);
+          setAdjustments({});
+        }
+        const blocked = cues?.settled || !!cues?.exchange;
+        const dealt = found.filter((h) => h.region === 0).length;
+        if (!blocked && (!between || dealt >= 20)) {
+          between = false;
+          setReadings((old) => recordFrame(found, old));
+          if (found.some((h) => h.region !== 0)) setSeenPlay(true);
+        }
+        if (cues?.level && !manualLevel.current) choose(cues.level);
+        setPhase(
+          cues?.settled
+            ? "等待下一局"
+            : cues?.exchange
+              ? "正在" + cues.exchange
+              : between
+                ? "等待发牌"
+                : cues && !cues.level && !manualLevel.current && dealt === 27
+                  ? "没看清级牌，请点选"
+                  : "",
+        );
+        if (page === "cards" && autoHand.current) {
+          changeHand(handFrom(found));
+          markApplied(found);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          watch(false);
+          setPreviewError(String(e));
+        }
+      } finally {
+        previewBusy.current = false;
+        // 以采集开始时间计周期，慢帧不积压，也不额外等待整个采样周期。
+        if (!cancelled)
+          timer = window.setTimeout(
+            tick,
+            Math.max(16, 250 - (performance.now() - started)),
+          );
+      }
+    };
+    timer = window.setTimeout(tick, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [preview, source, regions, templates, page]);
+  function navigate(i: Page) {
     warn("");
     table.notify("");
     go(i);
@@ -158,9 +300,8 @@ function App() {
     retry?: Profile,
   ) {
     setReturnTo(page);
-    go(1);
+    go("advanced");
     setPreset(choice);
-    list([]);
     stage({ frames: images, source: s, retry });
     setReuse(false);
     allowDiscard(false);
@@ -173,13 +314,13 @@ function App() {
     if (
       !table.game &&
       found &&
-      !hand.some(Boolean) &&
+      (!hand.some(Boolean) || (autoHand.current && source)) &&
       found.some((h) => h.region === 0)
     ) {
       changeHand(handFrom(found));
       markApplied(found);
     }
-    navigate(0);
+    navigate("cards");
   }
   async function applyFrames(
     images: Frame[],
@@ -187,40 +328,54 @@ function App() {
     area: Rect,
     config?: Profile,
     keep = false,
+    capturedSize?: [number, number],
   ) {
     const first = images[0];
     const items: Frame[] = [];
     for (const f of images)
-      items.push(area.w === 1 && area.h === 1 ? f : await crop(f, area));
+      items.push(
+        capturedSize || (area.w === 1 && area.h === 1)
+          ? f
+          : await crop(f, area),
+      );
     const zones =
       config?.regions ??
-      (keep ? regions : suggestedLayout(target?.name, items[0]));
+      (keep
+        ? regions
+        : suggestedLayout(
+            target?.key.startsWith("m-") ? undefined : target?.name,
+            items[0],
+          ));
     const samples = config?.templates ?? (keep ? templates : []);
-    let found = await recognize(items[0].url, zones, samples);
-    // 初次选窗可能正逢发牌动画。仅空结果补拍一次，避免连续采集或合并跨帧牌面。
-    if (
-      !found.length &&
-      target?.key.startsWith("w-") &&
-      target.name.includes("掼蛋") &&
-      !config &&
-      !keep &&
-      area.w === 1 &&
-      area.h === 1 &&
-      !table.game
-    ) {
-      await wait(650);
-      items[0] = await snapshot(target.key, area, [first.width, first.height]);
-      found = await recognize(items[0].url, zones, samples);
-    }
+    const found = await recognize(items[0].url, zones, samples);
     const base = config ?? (keep ? binding.current : undefined);
     const modified =
       !!base &&
       (!fits(base, first) ||
         (["x", "y", "w", "h"] as const).some((k) => base.rect[k] !== area[k]));
-    binding.current = { rect: area, size: [first.width, first.height] };
+    binding.current = {
+      rect: area,
+      size: capturedSize ?? [first.width, first.height],
+    };
     setFrames(items);
     seek(0);
     bind(target);
+    setAdjustments({});
+    setReadings(target ? recordFrame(found) : undefined);
+    setPhase("");
+    setRoundMode(false);
+    if (source) manualLevel.current = false;
+    setSeenPlay(!!target && found.some((h) => h.region !== 0));
+    setPreviewError("");
+    watch(!!target && !table.game && items.length === 1);
+    // 切换采集来源时只清除来自自动预览的旧手牌，手工草稿保留到用户确认。
+    if (autoHand.current && source && hand.some(Boolean)) {
+      changeHand(ranks.map(() => 0));
+      markApplied(undefined);
+    } else {
+      autoHand.current = !hand.some(Boolean);
+    }
+
     calibrate(zones);
     save(samples);
     setActiveName(modified ? "" : (config?.name ?? (keep ? activeName : "")));
@@ -230,7 +385,7 @@ function App() {
     if (!keep) setManual(false);
     magnify(1);
     show({ 0: found });
-    go(1);
+    go("advanced");
     return found;
   }
   async function refreshResult(zones: Rect[], samples: Template[]) {
@@ -251,7 +406,15 @@ function App() {
       if (w < 5 || h < 7) throw Error("选区过小，请重新框选");
       if (edit === "table" && pending) {
         if (w < 120 || h < 90) throw Error("请框选完整牌桌");
-        await applyFrames(pending.frames, pending.source, draft, preset, reuse);
+        const found = await applyFrames(
+          pending.frames,
+          pending.source,
+          draft,
+          preset,
+          reuse,
+        );
+        if (!table.game && pending.source && returnTo === "cards")
+          review(found);
       } else if (edit === "corner") {
         const corner = await crop(frame, draft);
         if (
@@ -288,14 +451,13 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (document.querySelector("dialog[open]") && !sources.length) return;
+      if (document.querySelector("dialog[open]")) return;
       if (busy) {
         if (e.key === "Escape") stop.current = true;
         return;
       }
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && editing) {
         cancel();
-        list([]);
       }
       if (
         e.key === "Enter" &&
@@ -310,6 +472,7 @@ function App() {
   function collect() {
     const config = binding.current;
     if (!source || !config) return;
+    watch(false);
     run("采集中", async () => {
       // 逐帧等待采集完成，避免慢设备积压截图请求。
       const next: Frame[] = [];
@@ -345,22 +508,35 @@ function App() {
       }
     });
   }
-  // 只在用户选定来源后取图。先完成尺寸检查和识别，再一次性切换绑定，失败保留旧草稿。
-  function findSource(name = "", refresh = false) {
-    run("查找窗口", async () => {
-      if (!isTauri()) throw Error("请在牌镜桌面应用中选择窗口");
-      const items = await invoke<Source[]>("sources");
-      if (!items.length) throw Error("没有可用窗口，请检查屏幕录制权限");
-      if (!refresh) filter("");
-      setQuick(name);
-      list(items);
+  function snip() {
+    run("正在截图", async () => {
+      if (!isTauri()) throw Error("请在桌面版使用此功能");
+      if (
+        dirty &&
+        !window.confirm("重新截图会替换未保存的区域和模板，继续吗？")
+      )
+        return;
+      const shot = await invoke<{
+        source: Source;
+        rect: Rect;
+        size: [number, number];
+        url: string;
+      } | null>("pick_desktop");
+      if (!shot) return;
+      const { width, height } = await load(shot.url);
+      // 原生端已经裁剪，仍保留完整来源尺寸和相对位置供后续实时采集。
+      const found = await applyFrames(
+        [{ width, height, url: shot.url }],
+        shot.source,
+        shot.rect,
+        undefined,
+        false,
+        shot.size,
+      );
+      if (!table.game && page === "cards") review(found);
     });
   }
-  async function selectPicture(
-    target: Source,
-    config?: Profile,
-    repeat = false,
-  ) {
+  async function selectPicture(target: Source, config?: Profile) {
     const picture = await snapshot(target.key);
     if (config && !fits(config, picture)) {
       prepare(
@@ -378,30 +554,27 @@ function App() {
       );
       return;
     }
-    if (target.key.startsWith("m-") && !repeat) {
-      prepare([picture], target, config, "请核对屏幕选区，避免覆盖其他窗口。");
-    } else if (config && (repeat || !dirty)) {
-      const found = await applyFrames(
-        [picture],
-        target,
-        config.rect,
-        repeat ? undefined : config,
-        repeat,
-      );
-      if (!table.game && found.some((h) => h.region === 0)) review(found);
-    } else if (
-      !config &&
-      !dirty &&
-      picture.width >= 120 &&
-      picture.height >= 90
-    ) {
-      const found = await applyFrames([picture], target, full);
-      if (!table.game && found.some((h) => h.region === 0)) review(found);
-    } else prepare([picture], target, config);
+    if (dirty || picture.width < 120 || picture.height < 90) {
+      prepare([picture], target, config);
+      return;
+    }
+    const found = await applyFrames(
+      [picture],
+      target,
+      config?.rect ?? full,
+      config,
+    );
+    // 高级识别里选窗是为了校准，按「核对开局」才把结果带回记牌页。
+    if (
+      page === "cards" &&
+      !table.game &&
+      (found.some((h) => h.region === 0) ||
+        (!config && (found.length > 0 || !hand.some(Boolean))))
+    )
+      review(found);
   }
-  function selectSource(s: Source) {
+  function selectSource(s: Source, quick?: string) {
     run("正在读取牌桌", async () => {
-      list([]);
       const config = quick
         ? await invoke<Profile>("load_profile", { name: quick })
         : undefined;
@@ -476,207 +649,202 @@ function App() {
       }}
     />
   );
+  useEffect(() => {
+    function paste(e: ClipboardEvent) {
+      if (
+        locked ||
+        document.querySelector("dialog[open]") ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
+      const files = e.clipboardData?.files;
+      if (!files?.[0]?.type.startsWith("image/")) return;
+      e.preventDefault();
+      // 单张粘贴用于核对牌面，序列导入只在开发环境开放。
+      if (!import.meta.env.DEV && files.length !== 1) {
+        warn("请一次粘贴一张牌桌截图。");
+        return;
+      }
+      run("读取截图", async () => {
+        const images = await read(files);
+        if (images.length === 1 && !dirty && !table.game) {
+          const found = await applyFrames(images, undefined, full);
+          if (page === "cards" && found.some((h) => h.region === 0))
+            review(found);
+        } else await importFrames(images);
+      });
+    }
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  });
   const actions = (
     <>
-      <button
-        className="primary"
+      <PickTable
         disabled={locked}
-        onClick={() => findSource()}
-      >
-        选择窗口或屏幕
-      </button>
-      <button disabled={locked} onClick={() => file.current?.click()}>
-        导入截图
-      </button>
+        snip={snip}
+        drop={() =>
+          run("连接牌桌", async () => {
+            const target = await invoke<Source>("dropped_window");
+            await selectPicture(target);
+          })
+        }
+      />
+      <WindowPicker disabled={locked} pick={selectSource} />
+      {import.meta.env.DEV && page === "advanced" && (
+        <button disabled={locked} onClick={() => file.current?.click()}>
+          导入截图
+        </button>
+      )}
+      <Hint text="拖到游戏窗口松手，或点「框选牌桌」后单击窗口、拖动截图。Esc 取消。" />
     </>
+  );
+  const liveTools = source && !table.game && frames.length === 1 && (
+    <div className="live-preview">
+      <small title={source.name} className={preview ? "live-dot" : ""}>
+        {preview ? "实时预览" : "预览暂停"} ·{" "}
+        {source.key.startsWith("m-") ? "截图区域" : source.name}
+      </small>
+      <button
+        disabled={locked}
+        onClick={() => {
+          setPreviewError("");
+          watch(!watching);
+        }}
+      >
+        {watching ? "暂停预览" : "继续预览"}
+      </button>
+      <button
+        disabled={locked}
+        onClick={() => {
+          watch(false);
+          autoHand.current = false;
+          bind(undefined);
+          setSeenPlay(false);
+          setReadings(undefined);
+          setAdjustments({});
+          setPreviewError("");
+        }}
+      >
+        断开
+      </button>
+    </div>
   );
   return (
     <main>
       <header>
         <img src="/mark.svg" width="32" alt="" />
         <strong>牌镜</strong>
-        <nav aria-label="主导航">
-          {[table.game ? "本局" : "开局", "游戏配置", "设置"].map((name, i) => (
-            <button
-              key={i}
-              disabled={locked}
-              aria-pressed={page === i}
-              onClick={() => navigate(i)}
-            >
-              {name}
-            </button>
-          ))}
-        </nav>
         <div className="spacer" />
+        <MainNavigation
+          page={page === "cards" ? 0 : 1}
+          disabled={locked}
+          change={(index) => navigate(index === 0 ? "cards" : "settings")}
+        />
         <Updates
           inGame={!!table.game}
           working={locked || table.pending || !!pending}
           draft={hand.some(Boolean) || !!frame}
         />
       </header>
-      <input
-        type="file"
-        hidden
-        multiple
-        accept="image/png,image/jpeg"
-        ref={file}
-        onChange={(e) => {
-          const files = e.target.files;
-          if (files?.length)
-            run("正在导入", async () => {
-              try {
-                await importFrames(await read(files));
-              } finally {
-                file.current!.value = "";
-              }
-            });
-        }}
-      />
-      {error && !sources.length && (
+      {import.meta.env.DEV && (
+        <input
+          type="file"
+          hidden
+          multiple
+          accept="image/png,image/jpeg"
+          ref={file}
+          onChange={(e) => {
+            const files = e.target.files;
+            if (files?.length)
+              run("正在导入", async () => {
+                try {
+                  await importFrames(await read(files));
+                } finally {
+                  file.current!.value = "";
+                }
+              });
+          }}
+        />
+      )}
+      {page === "advanced" && !editing && (
+        <div className="advanced-title">
+          <button
+            disabled={locked}
+            onClick={() => navigate("settings")}
+            aria-label="返回设置"
+          >
+            ‹ 设置
+          </button>
+          <h1>高级识别</h1>
+        </div>
+      )}
+      {error && (
         <div role="alert">
           {error} <button onClick={() => warn("")}>关闭提示</button>
         </div>
       )}
-      {busy && (!frame || page !== 1) && (
+      {busy && (!frame || page !== "advanced") && (
         <div className="working" role="status">
           {busy}…
         </div>
       )}
-      {sources.length > 0 && (
-        <dialog
-          ref={(node) => {
-            if (node && !node.open) node.showModal();
-          }}
-          onCancel={(e) => {
-            if (busy) e.preventDefault();
-            else list([]);
-          }}
-          aria-label="选择来源"
-        >
-          <h3>
-            选择来源{" "}
-            <div className="bar">
-              <button disabled={!!busy} onClick={() => findSource(quick, true)}>
-                刷新列表
-              </button>
-              <button disabled={!!busy} onClick={() => list([])}>
-                取消
-              </button>
-            </div>
-          </h3>
-          <p>
-            优先选「掼蛋」窗口。经典场可直接识别点数与花色。选择屏幕时需确认范围。
-          </p>
-          {error && <p role="alert">{error}</p>}
-          {namesSaved.length > 0 && (
-            <div className="profile-choices">
-              {[...namesSaved, ""].map((n) => (
-                <button
-                  key={n}
-                  disabled={!!busy}
-                  aria-pressed={quick === n}
-                  onClick={() => setQuick(n)}
-                >
-                  {n || "免标注识别"}
-                </button>
-              ))}
-            </div>
-          )}
-          {quick && (
-            <p>
-              {dirty ? "切换前会保留草稿供核对。" : "选择窗口后立即试识别。"}
-              {table.game ? "应用后需核对并继续。" : "确认开局后才会持续采集。"}
-            </p>
-          )}
-          <input
-            autoFocus
-            type="search"
-            aria-label="搜索来源"
-            placeholder="搜索窗口或屏幕"
-            value={sourceSearch}
-            onChange={(e) => filter(e.target.value)}
-          />
-          {!sources.some((s) =>
-            s.name.toLowerCase().includes(sourceSearch.trim().toLowerCase()),
-          ) && <p>找不到匹配的窗口，请展开窗口后重新选择。</p>}
-          {sources
-            .filter((s) =>
-              s.name.toLowerCase().includes(sourceSearch.trim().toLowerCase()),
-            )
-            .map((s) => (
-              <button
-                className="row"
-                key={s.key}
-                disabled={!!busy}
-                onClick={() => selectSource(s)}
-              >
-                {s.name}
-              </button>
-            ))}
-        </dialog>
+      {previewError && page !== "settings" && !table.game && (
+        <div role="alert">{previewError}</div>
       )}
-      {table.message && (!table.game || page === 1 || page === 2) && (
-        <div role="alert">{table.message}</div>
-      )}
-      {page === 2 ? (
-        <Settings table={table}>{storage(false)}</Settings>
-      ) : page === 0 && table.game ? (
-        <Running table={table} setup={() => navigate(1)} />
-      ) : page === 0 ? (
-        <Opening
+      {table.message &&
+        (!table.game || page === "advanced" || page === "settings") && (
+          <div role="alert">{table.message}</div>
+        )}
+      {page === "settings" ? (
+        <Settings table={table} advanced={() => navigate("advanced")}>
+          {storage(false)}
+        </Settings>
+      ) : page === "cards" && table.game ? (
+        <Running
+          key={table.game.round}
           table={table}
-          source={source?.key}
+          setup={() => navigate("advanced")}
+        />
+      ) : page === "cards" ? (
+        <Opening
+          adjustments={adjustments}
+          setAdjustments={setAdjustments}
+          readings={readings}
+          phase={preview && autoHand.current ? phase : ""}
+          roundMode={roundMode}
+          seenPlay={seenPlay}
+          automatic={automatic}
+          allowAuto={allowAuto}
+          livePreview={preview && autoHand.current}
+          table={table}
+          source={previewError ? undefined : source?.key}
           profile={profile}
           hits={hits}
           applied={appliedHits === hits}
           markApplied={markApplied}
           hand={hand}
-          change={changeHand}
+          change={(v) => {
+            autoHand.current = false;
+            watch(false);
+            changeHand(v);
+          }}
           level={level}
-          choose={choose}
+          choose={(v) => {
+            manualLevel.current = true;
+            choose(v);
+            if (phase.includes("级牌")) setPhase("");
+          }}
           manual={manual}
-          setManual={setManual}
+          setManual={(v) => {
+            setManual(v);
+            if (v) watch(false);
+          }}
           busy={locked}
           tools={
             <div className="setup-tools">
-              {source && profile ? (
-                <>
-                  <small title={source.name}>
-                    {templates.length ? "已连接" : "免标注"} · {source.name}
-                  </small>
-                  <button
-                    disabled={locked}
-                    onClick={() =>
-                      run("更新手牌", () =>
-                        selectPicture(
-                          source,
-                          { ...profile, name: activeName },
-                          true,
-                        ),
-                      )
-                    }
-                  >
-                    重新识别
-                  </button>
-                </>
-              ) : namesSaved.length ? (
-                <button
-                  className="quick-start"
-                  title={"使用 " + namesSaved[0]}
-                  disabled={locked}
-                  onClick={() => findSource(namesSaved[0])}
-                >
-                  用配置识别 · {namesSaved[0]}
-                </button>
-              ) : (
-                <button
-                  className="quick-start"
-                  disabled={locked}
-                  onClick={() => findSource()}
-                >
-                  选择窗口或屏幕
-                </button>
-              )}
+              {actions}
+              {liveTools}
               {frame && (
                 <HandPreview
                   frame={frame}
@@ -684,43 +852,26 @@ function App() {
                   hits={hits ?? []}
                 />
               )}
-              {frame ? (
-                <button disabled={locked} onClick={() => navigate(1)}>
-                  配置牌桌
-                </button>
-              ) : (
-                <button disabled={locked} onClick={() => file.current?.click()}>
-                  导入截图
-                </button>
-              )}
             </div>
           }
         />
       ) : !frame ? (
         <section className="desk">
           <div className="source-hub">
-            <h1>连接牌桌</h1>
-            <p>选择窗口持续识别，或导入截图校准和回放。画面仅在本机处理。</p>
+            <h3>连接牌桌</h3>
+
             <div className="bar">{actions}</div>
             <div className="section-head">
               <h3>本机配置</h3>
               {manageButton}
             </div>
-            {!namesSaved.length && (
-              <p>
-                微信掼蛋经典场可直接选窗识别。其他皮肤可另存区域和牌角模板。
-              </p>
-            )}
             {namesSaved.map((name) => (
-              <button
-                className="row"
+              <WindowPicker
                 key={name}
+                profile={name}
                 disabled={locked}
-                onClick={() => findSource(name)}
-              >
-                {name}
-                <span>选择来源</span>
-              </button>
+                pick={selectSource}
+              />
             ))}
           </div>
         </section>
@@ -745,7 +896,9 @@ function App() {
                 {pending
                   ? "框选牌桌"
                   : source
-                    ? "窗口快照"
+                    ? table.game
+                      ? "校准快照"
+                      : "牌桌"
                     : frames.length === 1
                       ? "截图"
                       : "截图序列"}
@@ -754,7 +907,8 @@ function App() {
                 {frame.width} × {frame.height}
               </span>
               <div className="spacer" />
-              {source && !editing && (
+              {!editing && liveTools}
+              {source && !editing && (!watching || table.game) && (
                 <button
                   disabled={locked}
                   onClick={() =>
@@ -774,13 +928,7 @@ function App() {
                       setFrames([fresh]);
                       seek(0);
                       show({ 0: found });
-                      if (
-                        !table.game &&
-                        !templates.length &&
-                        !hand.some(Boolean) &&
-                        found.some((h) => h.region === 0)
-                      )
-                        review(found);
+                      setPreviewError("");
                     })
                   }
                 >
@@ -791,18 +939,20 @@ function App() {
                 <button
                   disabled={locked}
                   onClick={() =>
-                    run("读取窗口", async () => {
-                      const fresh = await snapshot(source.key);
-                      prepare([fresh], source);
-                      if (
-                        binding.current &&
-                        binding.current.size[0] === fresh.width &&
-                        binding.current.size[1] === fresh.height
-                      ) {
-                        change(binding.current.rect);
-                        setReuse(true);
-                      }
-                    })
+                    source.key.startsWith("m-")
+                      ? snip()
+                      : run("读取窗口", async () => {
+                          const fresh = await snapshot(source.key);
+                          prepare([fresh], source);
+                          if (
+                            binding.current &&
+                            binding.current.size[0] === fresh.width &&
+                            binding.current.size[1] === fresh.height
+                          ) {
+                            change(binding.current.rect);
+                            setReuse(true);
+                          }
+                        })
                   }
                 >
                   重新框选
@@ -841,7 +991,9 @@ function App() {
                       style={style(hit.rect)}
                       title={
                         hit.score
-                          ? hit.label + " · 匹配分 " + hit.score
+                          ? import.meta.env.DEV
+                            ? hit.label + " · 匹配分 " + hit.score
+                            : hit.label
                           : hit.label + " · 免标注识别"
                       }
                     >
@@ -871,53 +1023,60 @@ function App() {
                 )}
               </div>
             </div>
-            <div className="bar transport">
-              {busy ? (
-                <>
-                  <span>{busy}</span>
-                  {["采集中", "回放中"].includes(busy) && (
-                    <button onClick={() => (stop.current = true)}>停止</button>
-                  )}
-                </>
-              ) : editing ? (
-                <small>
-                  拖动选框或边缘 · 方向键微调 · Enter 确认 · Esc 取消
-                </small>
-              ) : (
-                <>
-                  {source && <button onClick={collect}>连续采集</button>}
-                  {frames.length > 1 && (
+            {(import.meta.env.DEV || busy || editing) && (
+              <div className="bar transport">
+                {busy ? (
+                  <>
+                    <span>{busy}</span>
+                    {import.meta.env.DEV &&
+                      ["采集中", "回放中"].includes(busy) && (
+                        <button onClick={() => (stop.current = true)}>
+                          停止
+                        </button>
+                      )}
+                  </>
+                ) : editing ? (
+                  <small>
+                    拖动选框或边缘 · 方向键微调 · Enter 确认 · Esc 取消
+                  </small>
+                ) : (
+                  import.meta.env.DEV && (
                     <>
+                      {source && <button onClick={collect}>采集序列</button>}
+                      {frames.length > 1 && (
+                        <>
+                          <button
+                            disabled={frames.length < 2}
+                            onClick={() => test(true)}
+                          >
+                            回放
+                          </button>
+                          <input
+                            aria-label="帧序号"
+                            type="range"
+                            min={0}
+                            max={frames.length - 1}
+                            value={index}
+                            onChange={(e) => seek(+e.target.value)}
+                          />
+                          <span>
+                            {index + 1} / {frames.length}
+                          </span>
+                        </>
+                      )}
+                      <div className="spacer" />
                       <button
-                        disabled={frames.length < 2}
-                        onClick={() => test(true)}
+                        className="primary"
+                        disabled={locked}
+                        onClick={() => test(false)}
                       >
-                        回放
+                        测试识别
                       </button>
-                      <input
-                        aria-label="帧序号"
-                        type="range"
-                        min={0}
-                        max={frames.length - 1}
-                        value={index}
-                        onChange={(e) => seek(+e.target.value)}
-                      />
-                      <span>
-                        {index + 1} / {frames.length}
-                      </span>
                     </>
-                  )}
-                  <div className="spacer" />
-                  <button
-                    className="primary"
-                    disabled={locked}
-                    onClick={() => test(false)}
-                  >
-                    测试识别
-                  </button>
-                </>
-              )}
-            </div>
+                  )
+                )}
+              </div>
+            )}
           </section>
           <aside ref={panel}>
             {editing ? (
@@ -932,10 +1091,10 @@ function App() {
                 <p>
                   {edit === "table"
                     ? preset || reuse
-                      ? "确认后按现有区域和模板识别，拖动可调整范围。"
-                      : "画面已包含完整牌桌时直接确认。需要裁剪时，拖动框选牌桌。"
+                      ? "拖动调整范围，确认后套用配置。"
+                      : "拖动框选完整牌桌，或直接确认全图。"
                     : edit === "corner"
-                      ? "点一下牌面上的点数自动取框，或拖动框住点数与花色。检查预览后选牌面。"
+                      ? "点击点数取框，或拖动框住点数和花色。"
                       : "请框住该位置可能出现的所有牌面。"}
                 </p>
                 {notice && (
@@ -1165,7 +1324,7 @@ function App() {
                             profile,
                           })
                         )
-                          navigate(0);
+                          navigate("cards");
                       }}
                     >
                       应用到暂停的牌局
@@ -1192,31 +1351,21 @@ function App() {
                   <small className="profile-note">配置 · {activeName}</small>
                 )}
                 {!templates.length && (
-                  <small className="profile-note">
-                    免标注识别 · 微信掼蛋经典场
-                  </small>
+                  <small className="profile-note">免标注识别</small>
                 )}
                 <h3>
                   识别区域{" "}
+                  <Hint text="点击区域校准。添加牌角后切换到自定义模板。" />
                   <small role="status">
                     {hits ? "匹配 " + hits.length + " 张" : "待识别"}
                   </small>
                 </h3>
                 {hits && (
                   <small className="match-note" aria-live="polite">
-                    {hits.filter((h) => h.region === 0).length} / 27 张手牌 ·
-                    {hits.some((h) => h.region === 0)
-                      ? "点区域可校准"
-                      : hits.length
-                        ? "仅匹配出牌，请在开局发牌后刷新。"
-                        : "未匹配。请在发牌后刷新，或检查遮挡与牌桌范围。"}
+                    手牌 {hits.filter((h) => h.region === 0).length} / 27
                   </small>
                 )}
-                {!templates.length && (
-                  <p>
-                    请核对五区位置。其他皮肤可标注牌角，添加后将切换到自定义模板。
-                  </p>
-                )}
+
                 {regions.map((r, i) => (
                   <button
                     className="row"
@@ -1294,7 +1443,7 @@ function App() {
                   }}
                 >
                   <div className="section-head">
-                    <h3>保存游戏配置</h3>
+                    <h3>保存识别配置</h3>
                     {manageButton}
                   </div>
                   <input
@@ -1326,6 +1475,14 @@ function App() {
     </main>
   );
 }
+const snipping = new URLSearchParams(location.search).has("snip");
+if (snipping) document.documentElement.classList.add("snipping");
 createRoot(document.getElementById("root")!).render(
-  location.search.includes("counter") ? <Counter /> : <App />,
+  snipping ? (
+    <Snip />
+  ) : location.search.includes("counter") ? (
+    <Counter />
+  ) : (
+    <App />
+  ),
 );

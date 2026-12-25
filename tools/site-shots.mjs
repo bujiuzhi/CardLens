@@ -1,0 +1,108 @@
+// 从生产前端截取产品图。仅提供虚构的窗口名和牌局，禁止读取桌面、用户配置或实拍素材。
+import { chromium } from "playwright";
+import { preview } from "vite";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+const server = await preview({
+  preview: { host: "127.0.0.1", port: 0, open: false },
+});
+const browser = await chromium.launch();
+try {
+  const url = server.resolvedUrls.local[0];
+  const context = await browser.newContext({
+    viewport: { width: 560, height: 780 },
+    deviceScaleFactor: 2,
+    colorScheme: "light",
+    reducedMotion: "reduce",
+  });
+  await context.route("**/*", (route) =>
+    route.request().url().startsWith(url) ? route.continue() : route.abort(),
+  );
+  const actions = [];
+  let state = { revision: 0, game: null };
+  await context.exposeFunction("demoTable", (action) => {
+    if (action) {
+      actions.push(action);
+      const result = JSON.parse(
+        execFileSync("src-tauri/target/debug/examples/match", [], {
+          input: JSON.stringify({ actions }),
+        }),
+      );
+      if (!result.Ok) throw Error(result.Err);
+      state = result.Ok;
+    }
+    return state;
+  });
+  await context.addInitScript(() => {
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async (cmd, args) => {
+        if (cmd === "profiles") return [];
+        if (cmd === "sources")
+          return [
+            { key: "w-demo", name: "掼蛋" },
+            { key: "w-chat", name: "微信" },
+          ];
+        if (cmd === "table_state" || cmd === "table_action")
+          return window.demoTable(args?.action);
+      },
+    };
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(4500);
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const shot = async (name, target = page) => {
+    await target.mouse.move(1, 1);
+    await target.screenshot({
+      path: "docs/site/" + name + ".png",
+      animations: "disabled",
+    });
+  };
+  await page.goto(url);
+  await click("选择窗口");
+  await page.getByRole("button", { name: "掼蛋", exact: true }).hover();
+  await shot("window");
+  await page.keyboard.press("Escape");
+  await click("手动录入");
+  for (const [suit, ranks] of [
+    ["♠", "2 A A Q 10 7 4"],
+    ["♥", "2 K J 9 8 6 3"],
+    ["♣", "A Q J 10 8 5"],
+    ["♦", "K Q 9 7 6 4"],
+  ]) {
+    for (const rank of ranks.split(" ")) await click("添加" + suit + rank);
+  }
+  await click("添加大王");
+  await page.getByText("27 / 27 张", { exact: true }).waitFor();
+  await shot("open");
+  await click("完成");
+  await click("开始记牌");
+  await page.getByText("其余三家 81 张").waitFor();
+  for (const [seat, rank, suits] of [
+    ["右家", "5", "♠♥"],
+    ["对家", "9", "♣♠"],
+    ["左家", "K", "♠♣"],
+  ]) {
+    await click("补录" + seat + "出牌");
+    for (const suit of suits) {
+      await click({ "♠": "黑桃", "♥": "红桃", "♣": "梅花" }[suit]);
+      await click("添加" + suit + rank);
+    }
+    await click("记下");
+  }
+  await page.getByText("其余三家 75 张").waitFor();
+  assert.equal(state.game.entries.length, 3);
+  await shot("play");
+  await page.locator(".history-line").first().click();
+  await shot("edit");
+  const overlay = await context.newPage();
+  await overlay.setViewportSize({ width: 642, height: 140 });
+  await overlay.goto(url + "?counter");
+  await overlay.getByText("其余三家 75 张").waitFor({ timeout: 5000 });
+  await shot("float", overlay);
+} finally {
+  await browser.close();
+  server.httpServer.close();
+}

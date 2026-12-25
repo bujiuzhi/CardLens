@@ -1,7 +1,8 @@
 const shots = [
-  ["play", "本局示例，左家打出一对红桃 K 后三家还剩 79 张"],
-  ["open", "开局时按花色和点数录入本家手牌"],
-  ["edit", "在补录窗口选择座位、花色和牌面"],
+  ["window", "从窗口列表选择掼蛋"],
+  ["open", "按花色核对进还贡后的 27 张手牌"],
+  ["play", "三家各出一对后合计还剩 75 张"],
+  ["edit", "核对左家打出的黑桃 K 和梅花 K"],
 ];
 const buttons = document.querySelectorAll(".choices button");
 const screenLink = document.querySelector("#screen");

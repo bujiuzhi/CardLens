@@ -83,7 +83,7 @@ export function Storage({
           ? "已重命名为「" + action.rename + "」"
           : {
               trash: "已移入回收站，可随时恢复",
-              restore: "已恢复到游戏配置",
+              restore: "已恢复到本机配置",
               purge: "已永久删除配置",
             }[action],
       );
@@ -271,7 +271,7 @@ export function Storage({
               回收站 · {removed.length}
             </button>
           </div>
-          {inGame && <p>请结束并重置本局后再修改配置。</p>}
+          {inGame && <p>请结束本局后再修改配置。</p>}
           {trash && <p>回收站保留配置名和模板，不会自动清空。</p>}
           {status}
           {message && <p role="status">{message}</p>}
@@ -279,7 +279,7 @@ export function Storage({
             <p>
               {trash
                 ? "回收站为空"
-                : "暂无配置。可在「游戏配置」中另存布局和模板。"}
+                : "暂无配置。可在「高级识别」中另存布局和模板。"}
             </p>
           )}
           {visible.map((item) => (

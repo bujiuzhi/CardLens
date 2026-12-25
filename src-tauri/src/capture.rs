@@ -10,7 +10,7 @@ extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
 }
-fn permission(request: bool) -> Result<(), String> {
+pub(crate) fn permission(request: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     // 只在用户主动选择来源时请求一次，连续采样只检查权限。
     unsafe {
@@ -30,18 +30,26 @@ pub struct Source {
     pub key: String,
     pub name: String,
 }
-const LOST: &str = "无法捕获，请展开目标窗口并检查屏幕录制权限，或重新选择来源。";
-fn key(w: &Window) -> Option<String> {
+const LOST: &str = "看不到牌桌。请展开游戏窗口，检查录屏权限或重新选窗。";
+pub(crate) fn key(w: &Window) -> Option<String> {
     Some(format!("w-{}-{}", w.pid().ok()?, w.id().ok()?))
 }
 #[tauri::command]
 pub async fn sources() -> Result<Vec<Source>, String> {
     permission(true)?;
+    #[cfg(target_os = "macos")]
+    return crate::mac_capture::sources().ok_or_else(|| LOST.into());
+    #[cfg(not(target_os = "macos"))]
+    visible_windows()
+}
+#[cfg(not(target_os = "macos"))]
+fn visible_windows() -> Result<Vec<Source>, String> {
     let mut list = Vec::new();
     for w in Window::all().map_err(|_| LOST)? {
         if w.pid().ok() == Some(std::process::id())
             || w.is_minimized().unwrap_or(true)
             || w.width().unwrap_or_default() < 120
+            || w.height().unwrap_or_default() < 90
         {
             continue;
         }
@@ -50,19 +58,6 @@ pub async fn sources() -> Result<Vec<Source>, String> {
                 list.push(Source { key, name })
             }
         }
-    }
-    #[cfg(target_os = "macos")]
-    for extra in crate::mac_capture::sources() {
-        if !list.iter().any(|w| w.key == extra.key) {
-            list.push(extra)
-        }
-    }
-    list.sort_by_key(|s| !s.name.contains("掼蛋"));
-    for (i, m) in Monitor::all().map_err(|_| LOST)?.iter().enumerate() {
-        list.push(Source {
-            key: format!("m-{}", m.id().map_err(|_| LOST)?),
-            name: format!("屏幕 {} · 固定区域", i + 1),
-        })
     }
     Ok(list)
 }
@@ -90,7 +85,7 @@ pub fn check_overlap(source: &str, rect: crate::vision::Rect) -> Result<(), Stri
             && a + win.width().map_err(|_| LOST)? as i64 > l
             && b + win.height().map_err(|_| LOST)? as i64 > t
         {
-            return Err("牌镜窗口遮挡选区，请移出后核对继续，或改用窗口捕获".into());
+            return Err("牌镜挡住了牌桌，请移开牌镜再继续。".into());
         }
     }
     Ok(())
@@ -123,7 +118,7 @@ pub fn grab(source: &str) -> Result<RgbaImage, String> {
         .step_by(17)
         .all(|p| p[3] == 0 || p.0[..3].iter().all(|c| *c < 9))
     {
-        return Err("画面为空或受保护，请检查来源。".into());
+        return Err("没看到游戏画面，请展开窗口后重新选择。".into());
     }
     Ok(frame)
 }
@@ -133,16 +128,81 @@ pub async fn snapshot(
     crop: Option<crate::vision::Rect>,
     size: Option<[u32; 2]>,
 ) -> Result<String, String> {
+    encode(capture_region(source, crop, size)?)
+}
+
+fn capture_region(
+    source: String,
+    crop: Option<crate::vision::Rect>,
+    size: Option<[u32; 2]>,
+) -> Result<RgbaImage, String> {
+    if source.starts_with("m-") {
+        check_overlap(&source, crop.ok_or("请先在桌面框选牌桌")?)?;
+    }
     let frame = grab(&source)?;
     if size.is_some_and(|[w, h]| frame.dimensions() != (w, h)) {
-        return Err("来源尺寸已变化，请重新校准。".into());
+        return Err("游戏窗口大小变了，请重新框选牌桌。".into());
     }
     let frame = if let Some(rect) = crop {
         let (x, y, w, h) = rect.pixels(frame.width(), frame.height())?;
-        image::imageops::crop_imm(&frame, x, y, w, h).to_image()
+        if (w, h) == frame.dimensions() {
+            frame
+        } else {
+            image::imageops::crop_imm(&frame, x, y, w, h).to_image()
+        }
     } else {
         frame
     };
+    Ok(frame)
+}
+
+// 免标注预览只采集一次。直接识别原始像素，避免整幅 PNG 在前后端间往返和重复解码。
+#[tauri::command]
+pub async fn preview_table(
+    source: String,
+    crop: crate::vision::Rect,
+    size: [u32; 2],
+    regions: [crate::vision::Rect; 5],
+) -> Result<(String, Vec<crate::vision::Hit>, Option<crate::rounds::Cues>), String> {
+    let frame = capture_region(source, Some(crop), Some(size))?;
+    let rgb = image::DynamicImage::ImageRgba8(frame).into_rgb8();
+    let hits = crate::vision::detect(&rgb, &regions, &vec![], 0)?;
+    // 系统文字识别首次加载可能耗时数秒。只允许一帧在途，与 PNG 编码并行，
+    // 超时的阶段结果直接丢弃，不能套用到之后的牌局。
+    let rgb = std::sync::Arc::new(rgb);
+    let cues = cfg!(target_os = "macos").then(|| {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        static READING: AtomicBool = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        if !READING.swap(true, Ordering::AcqRel) {
+            let image = rgb.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = crate::rounds::read(&image, true);
+                READING.store(false, Ordering::Release);
+                let _ = tx.send(result);
+            });
+        }
+        rx
+    });
+    let mut buf = Cursor::new(Vec::new());
+    rgb.write_to(&mut buf, ImageFormat::Png).map_err(|_| LOST)?;
+    let cues = cues.map(|rx| {
+        rx.recv_timeout(std::time::Duration::from_millis(170))
+            .unwrap_or_default()
+    });
+    Ok((
+        format!(
+            "data:image/png;base64,{}",
+            BASE64_STANDARD.encode(buf.into_inner())
+        ),
+        hits,
+        cues,
+    ))
+}
+pub(crate) fn encode(frame: RgbaImage) -> Result<String, String> {
     let mut buf = Cursor::new(Vec::new());
     frame
         .write_to(&mut buf, ImageFormat::Png)

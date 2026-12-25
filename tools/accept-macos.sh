@@ -17,6 +17,10 @@ artifacts/fixture &
 fixture=$!
 trap 'kill "$fixture" 2>/dev/null || true' EXIT
 sleep 1
+if [ "${1:-}" = "--snip" ]; then
+  CARDLENS_FIXTURE_PID=$fixture CARDLENS_SNIP_TEST=1 run_offline
+  exit
+fi
 CARDLENS_FIXTURE_PID=$fixture run_offline
 CARDLENS_FIXTURE_PID=$fixture CARDLENS_REOPEN=1 run_offline
 # 在本次临时库中模拟进程写到一半退出，验证下次启动只清理登记过的文件。

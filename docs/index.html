@@ -6,7 +6,7 @@
     <title>牌镜 CardLens · 四人掼蛋记牌工具</title>
     <meta
       name="description"
-      content="牌镜是 macOS 和 Windows 上的四人掼蛋记牌工具。手动录牌或在本机配置画面识别，用悬浮窗查看三家余牌、点数与花色。"
+      content="牌镜是 macOS 和 Windows 上的四人掼蛋记牌工具。选窗或框选牌桌，在本机识别点数与花色。用悬浮窗查看其余三家的合计余牌，随时左右键微调。"
     />
     <link rel="icon" href="site/mark.svg" />
     <link rel="stylesheet" href="site/style.css" />
@@ -29,23 +29,23 @@
           <div class="copy">
             <h1 id="title">掼蛋余牌，<br /><em>一眼看清。</em></h1>
             <p>
-              手动录牌，或用本地模板识别牌面。悬浮窗随出牌更新，随时查看其余三家还剩哪些点数和花色。
+              选窗口或框选牌桌，牌镜在本机识别手牌和出牌。悬浮窗随出牌更新，随时查看其余三家合计还剩哪些牌。
             </p>
             <div class="downloads">
               <a
                 id="mac"
-                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.1/CardLens_0.1.1_aarch64.dmg"
+                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.2/CardLens_0.1.2_aarch64.dmg"
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24">
                   <path
                     d="M16.8 1c.1 2.6-2 5.2-4.6 5.1C12 3.8 14.1 1.3 16.8 1ZM20.6 8.1c-3.6 2.3-3.2 7.2.8 8.7-1 2.7-3.1 6.2-5.1 6.2-1.4 0-2.2-1-4.1-1-1.8 0-2.8 1-4.1 1C5 23 2.4 16.7 2.4 12.9c0-4 2.6-6.6 5.8-6.6 1.6 0 3 1.1 4 1.1 1.1 0 2.5-1.2 4.5-1.2 1.4 0 2.9.6 3.9 1.9Z"
                   />
                 </svg>
-                <span>下载 macOS<small>Apple 芯片 · DMG</small></span>
+                <span>下载 macOS<small>M 系列芯片 · DMG</small></span>
               </a>
               <a
                 id="win"
-                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.1/CardLens-windows-x86_64.exe"
+                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.2/CardLens-windows-x86_64.exe"
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24">
                   <path
@@ -58,8 +58,8 @@
             <div class="meta">
               <a
                 id="version"
-                href="https://github.com/bujiuzhi/CardLens/releases/tag/v0.1.1"
-                >v0.1.1 发行说明 ↗</a
+                href="https://github.com/bujiuzhi/CardLens/releases/tag/v0.1.2"
+                >v0.1.2 发行说明 ↗</a
               ><a href="#install">首次安装说明 ↓</a>
             </div>
           </div>
@@ -95,63 +95,58 @@
                 <path fill="white" d="M50 28 66 50 50 72 34 50Z" />
               </svg>
             </div>
-            <div class="counter">
-              <div>
-                <i></i>其余三家 <strong>79 张</strong><b>打 2</b
-                ><span>牌镜</span>
-              </div>
-              <ol>
-                <li>大王<strong>2</strong></li>
-                <li>小王<strong>2</strong></li>
-                <li>2<strong>6</strong></li>
-                <li>A<strong>5</strong></li>
-                <li>K<strong>4</strong></li>
-                <li>Q<strong>6</strong></li>
-                <li>J<strong>6</strong></li>
-                <li>10<strong>6</strong></li>
-                <li>9<strong>6</strong></li>
-                <li>8<strong>6</strong></li>
-                <li>7<strong>6</strong></li>
-                <li>6<strong>6</strong></li>
-                <li>5<strong>6</strong></li>
-                <li>4<strong>6</strong></li>
-                <li>3<strong>6</strong></li>
-              </ol>
-            </div>
+            <img
+              class="counter"
+              src="site/float.png"
+              width="1284"
+              height="280"
+              alt=""
+            />
           </div>
         </section>
       </div>
       <section id="tour" class="wrap">
-        <h2>跟着一局牌，看看怎么用</h2>
+        <h2>从选窗到记牌</h2>
+        <p class="caption">
+          点击步骤切换画面，点击图片放大。以下为模拟牌局的客户端截图。
+        </p>
         <div class="steps">
           <div class="choices">
             <button aria-pressed="true" aria-controls="screen">
-              <strong>查余牌</strong
-              ><span
-                >查看其余三家合计，或切回本家余牌。高亮列是级牌，问号表示花色待确认。</span
+              <strong>选窗口</strong>
+              <span
+                >选择掼蛋窗口，或在桌面框选完整牌桌。微信掼蛋经典场可直接识别，无需手动标注。</span
               >
             </button>
             <button aria-pressed="false" aria-controls="screen">
-              <strong>录手牌</strong
-              ><span
-                >进还贡后选好级牌，按花色和点数录入 27
-                张手牌。手动模式无需录屏权限。</span
+              <strong>核手牌</strong>
+              <span
+                >进还贡后，核对本局级牌和 27
+                张手牌。左键加一，右键减一。也可以全程手动录入。</span
               >
             </button>
             <button aria-pressed="false" aria-controls="screen">
-              <strong>补漏牌</strong
-              ><span
-                >点座位补录出牌，点记录修正。自动记牌会在纠错后暂停，核对后再继续。</span
+              <strong>查余牌</strong>
+              <span
+                >三家含对家。开局共 81 张，三家各出一对后剩 75
+                张。高亮列是级牌，问号表示花色待确认。</span
+              >
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>改记录</strong>
+              <span
+                >只调合计，直接在余牌表点按。要改某家的张数，点出牌记录修正，漏记时点座位补录。</span
               >
             </button>
           </div>
-          <a id="screen" href="site/play.png" target="_blank" rel="noopener"
-            ><img
-              src="site/play.png"
-              alt="本局示例，左家打出一对红桃 K 后三家还剩 79 张。点击查看大图"
-              width="900"
-              height="600"
-          /></a>
+          <a id="screen" href="site/window.png" target="_blank" rel="noopener">
+            <img
+              src="site/window.png"
+              alt="从窗口列表选择掼蛋。点击查看大图"
+              width="1120"
+              height="1560"
+            />
+          </a>
         </div>
       </section>
       <section id="help" class="wrap">
@@ -160,8 +155,8 @@
           <details id="install">
             <summary>首次安装要注意什么？</summary>
             <p>
-              Apple 芯片 Mac 请打开 DMG，将 CardLens
-              拖入「应用程序」后启动。Windows x64 请运行
+              仅提供 M 系列芯片 Mac 和 Windows x64 两个版本。Mac 请打开 DMG，将
+              CardLens 拖入「应用程序」后启动。Windows x64 请运行
               EXE，按向导安装。Windows 包已通过静态检查，尚未在 Windows
               上实测安装和运行。
             </p>
@@ -177,7 +172,9 @@
           <details>
             <summary>能直接自动识别微信掼蛋吗？</summary>
             <p>
-              目前没有内置微信模板。首次使用需在「游戏配置」选择窗口，框选本家手牌和四个出牌区，标注牌角并保存。测试识别后，核对开局手牌再开始。漏标、遮挡或画面变化都可能影响结果。
+              微信掼蛋经典场支持免标注识别。请保持牌桌完整可见，默认手动开始和结束。Mac
+              可在「记牌方式」中开启自动开局与换局。换皮肤、遮挡或中途接入可能导致漏记，可在「设置
+              → 高级识别」校准区域和模板。
             </p>
           </details>
           <details>
@@ -189,7 +186,7 @@
           <details>
             <summary>升级后需要重新标注吗？</summary>
             <p>
-              应用内更新会保留已保存的配置和模板。先保存标注，结束并重置牌局，再到「版本更新」中检查并安装。更新包会在安装前校验签名。
+              应用内更新会保留已保存的配置和模板。先保存标注，结束本局，再到「版本更新」中检查并安装。更新包会在安装前校验签名。
             </p>
           </details>
         </div>

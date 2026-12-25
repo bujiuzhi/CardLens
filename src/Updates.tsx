@@ -1,3 +1,4 @@
+import { Hint } from "./Controls";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
@@ -55,7 +56,7 @@ export function Updates({
   const available =
     info?.result.state === "available" ? info.result.version : null;
   const blocked = inGame
-    ? "本局结束并重置后才能更新，暂停期间也会保留牌局。"
+    ? "请先结束本局再更新。暂停时仍会保留牌局。"
     : working
       ? "请先完成当前操作。"
       : info?.blocked;
@@ -105,11 +106,27 @@ export function Updates({
   return (
     <>
       <button
+        data-available={!!available}
+        aria-label={available ? "有新版本" : "版本更新"}
+        title={available ? "有新版本，点击查看" : "版本更新"}
         className="updates"
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        {available ? "有新版本" : "版本更新"}
+        <svg
+          aria-hidden="true"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 16V8m-4 4 4-4 4 4" />
+        </svg>
       </button>
       <dialog
         ref={dialog}
@@ -163,19 +180,22 @@ export function Updates({
                 </p>
               </>
             )}
-            <label>
-              <input
-                type="checkbox"
-                checked={auto}
-                onChange={(e) => {
-                  const enabled = e.currentTarget.checked;
-                  localStorage.setItem(preference, enabled ? "on" : "off");
-                  setAuto(enabled);
-                }}
-              />
-              自动检查更新
-            </label>
-            <p>启动时及每 24 小时检查一次。经你确认后才会下载和安装。</p>
+            <div className="update-pref">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={auto}
+                  onChange={(e) => {
+                    const enabled = e.currentTarget.checked;
+                    localStorage.setItem(preference, enabled ? "on" : "off");
+                    setAuto(enabled);
+                  }}
+                />
+                自动检查更新
+              </label>
+              <Hint text="启动时及每 24 小时检查一次。确认后才会下载安装。" />
+            </div>
+
             <div className="bar">
               <button
                 disabled={busy}
@@ -184,25 +204,25 @@ export function Updates({
               >
                 检查更新
               </button>
+              {(available || error) && (
+                <button
+                  onClick={() =>
+                    invoke("open_release").catch(() =>
+                      setError("无法打开浏览器，请检查默认浏览器设置。"),
+                    )
+                  }
+                >
+                  查看发行页 ↗
+                </button>
+              )}
               {available && (
-                <>
-                  <button
-                    onClick={() =>
-                      invoke("open_release").catch(() =>
-                        setError("无法打开浏览器，请检查默认浏览器设置。"),
-                      )
-                    }
-                  >
-                    查看发行页 ↗
-                  </button>
-                  <button
-                    className="primary"
-                    disabled={busy || !!blocked}
-                    onClick={install}
-                  >
-                    {retry ? "重试更新" : "立即更新"}
-                  </button>
-                </>
+                <button
+                  className="primary"
+                  disabled={busy || !!blocked}
+                  onClick={install}
+                >
+                  {retry ? "重试更新" : "立即更新"}
+                </button>
               )}
             </div>
           </>

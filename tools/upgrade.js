@@ -6,7 +6,9 @@
     invoke("qa_report", { message, done });
   const button = (name) =>
     [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === name && !b.disabled,
+      (b) =>
+        (b.textContent === name || b.getAttribute("aria-label") === name) &&
+        !b.disabled,
     );
   async function until(test) {
     for (let n = 0; n < 300; n++) {

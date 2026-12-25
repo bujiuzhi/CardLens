@@ -60,6 +60,8 @@ h3,
   gap: 8px;
 }
 header {
+  flex: none;
+  white-space: nowrap;
   background: var(--paper);
   padding: 10px 18px;
   box-shadow: var(--panel-shadow);
@@ -317,9 +319,6 @@ dialog {
     grid-template-columns: 1fr;
     grid-template-rows: 55% auto;
   }
-  header span {
-    display: none;
-  }
   aside {
     border: 0;
   }
@@ -343,21 +342,44 @@ dialog::backdrop {
   margin-bottom: 8px;
   border-radius: 8px;
 }
-.updates {
+header .updates {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  margin-left: 4px;
   background: transparent;
-  border: 0;
   color: var(--sub);
+}
+.updates[data-available="true"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e85636;
+  box-shadow: 0 0 0 2px var(--paper);
 }
 .update-dialog [role="status"] {
   font-size: 16px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.update-dialog label {
+.update-dialog .update-pref {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-top: 20px;
+}
+.update-pref label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .update-dialog input {
   accent-color: var(--green);
@@ -371,10 +393,6 @@ header button,
   min-height: 32px;
 }
 @media (max-width: 540px) {
-  header {
-    padding: 10px 8px;
-    gap: 4px;
-  }
   header strong {
     margin: 0;
   }
@@ -501,4 +519,136 @@ aside {
 }
 .full-box {
   cursor: crosshair;
+}
+
+/* 读取选中的牌桌时，进度反馈也不占据主窗的布局空间。 */
+.working {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 10px;
+  box-shadow: var(--panel-shadow);
+  pointer-events: none;
+  z-index: 5;
+}
+.source-menu[aria-busy="true"],
+.working {
+  animation: wait-for-source 0s 140ms backwards;
+}
+@keyframes wait-for-source {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.source-menu[open] {
+  inset: auto;
+  z-index: 10;
+  margin: 0;
+  padding: 5px;
+  width: min(288px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  box-shadow:
+    0 4px 12px #091c2414,
+    0 12px 36px #091c2426;
+  outline: none;
+}
+.source-menu p {
+  margin: 0;
+  padding: 9px 10px;
+}
+.source-menu .row {
+  display: block;
+  margin: 0;
+  padding: 9px 10px;
+  min-height: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-menu .row:enabled:hover,
+.source-menu .row:focus-visible {
+  background: var(--tint);
+  color: var(--accent-ink);
+  outline-offset: -2px;
+}
+.window-trigger::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-3px) rotate(45deg);
+  margin-left: 9px;
+}
+button.hint-icon {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--sub);
+  background: var(--control);
+  font-weight: 700;
+  box-shadow: none;
+}
+.hint-text {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(265px, 90vw);
+  background: var(--ink);
+  color: var(--paper);
+  border: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: var(--panel-shadow);
+  font-weight: 400;
+  white-space: normal;
+}
+.live-preview {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.live-preview small {
+  max-width: 150px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.live-dot::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: #1ba480;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.live-preview button {
+  min-height: 28px;
+  padding: 5px 8px;
+}
+.preview-title .live-preview small {
+  max-width: 120px;
+}
+@supports not selector(:popover-open) {
+  .hint-text {
+    display: none;
+    z-index: 10;
+  }
 }

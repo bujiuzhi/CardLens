@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use cardlens::{capture, session, storage, updates, vision, windows};
+use cardlens::{capture, session, snip, storage, updates, vision, windows};
 use tauri::Manager;
 fn main() {
     tauri::Builder::default()
@@ -25,7 +25,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             capture::sources,
             capture::snapshot,
+            snip::dropped_window,
+            snip::pick_desktop,
+            snip::finish_snip,
             vision::recognize,
+            capture::preview_table,
             updates::check_update,
             updates::open_release,
             updates::install_update,

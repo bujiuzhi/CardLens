@@ -1,3 +1,4 @@
+import { Hint } from "./Controls";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -36,10 +37,17 @@ type Game = {
   hand: number[];
   initial: number[];
   others: number[];
+  adjustments?: Adjustments;
   left: number[];
   entries: Entry[];
   paused: boolean;
   warning: string;
+  review?: Play | null;
+  capture_issue?: boolean;
+  waiting?: string | null;
+  round?: number;
+  continuous?: boolean;
+  auto_hold?: boolean;
   live: boolean;
   level: number;
   can_undo: boolean;
@@ -49,13 +57,17 @@ type Snapshot = { game: Game | null; revision: number };
 type Action =
   | {
       kind: "start";
+      adjustments: [number, number[]][];
+      continuous?: boolean;
       hand: number[];
       level: number;
       profile?: Profile;
       source?: string;
     }
+  | { kind: "adjust"; rank: number; offset: number[] }
   | { kind: "rebind"; source: string; profile: Profile }
   | { kind: "pause" | "resume" | "reset" | "undo" }
+  | { kind: "resolve"; play: Play }
   | { kind: "edit"; id?: number; play?: Play };
 export const suits = ["♠", "♥", "♣", "♦"];
 const suitNames = ["黑桃", "红桃", "梅花", "方块"];
@@ -139,12 +151,16 @@ export function useTable() {
       });
       apply(next);
       if (action.kind === "start" || action.kind === "reset")
-        await counter(action.kind === "start" ? "open" : "reset").catch((e) =>
-          notify(String(e)),
+        await counter(action.kind === "start" ? "open" : "reset").catch(() =>
+          notify("悬浮窗没能同步，请从主窗重新打开。"),
         );
       return true;
     } catch (e) {
-      notify(String(e));
+      notify(
+        typeof e === "string" && /[一-龥]/.test(e)
+          ? e
+          : "没能保存这次操作，请重试。",
+      );
       return false;
     } finally {
       busy(false);
@@ -152,7 +168,7 @@ export function useTable() {
   }
   function control(op: string, value?: number) {
     notify("");
-    return counter(op, value).catch((e) => notify(String(e)));
+    return counter(op, value).catch(() => notify("悬浮窗操作没成功，请重试。"));
   }
   return {
     game: state.game,
@@ -166,10 +182,12 @@ export function useTable() {
 }
 type Table = ReturnType<typeof useTable>;
 function Modal({
+  className = "",
   title,
   close,
   children,
 }: {
+  className?: string;
   title: string;
   close: () => void;
   children: ReactNode;
@@ -184,9 +202,12 @@ function Modal({
   }, []);
   return (
     <dialog
-      className="entry-dialog"
+      className={"entry-dialog " + className}
       ref={ref}
-      onCancel={close}
+      onCancel={(event) => {
+        event.stopPropagation();
+        close();
+      }}
       onKeyDown={(e) => e.stopPropagation()}
       aria-label={title}
     >
@@ -254,10 +275,10 @@ function Cards({
   );
 }
 // 手动录入、截图带入和窗口识别共用同一份草稿，只有确认后才交给牌账。
-export function handFrom(hits: Hit[]) {
+export function handFrom(hits: Hit[], region = 0) {
   const result = blank();
   for (const hit of hits) {
-    if (hit.region !== 0) continue;
+    if (hit.region !== region) continue;
     const i = ranks.indexOf(rankOf(hit.label)),
       s = suits.indexOf(hit.label[0]);
     if (i < 0) continue;
@@ -268,25 +289,22 @@ export function handFrom(hits: Hit[]) {
 }
 function FaceGrid({
   hand,
-  level,
   change,
   remove,
-  disabled,
 }: {
   hand: number[];
-  level: number;
   change: (v: number[]) => void;
   remove: boolean;
-  disabled: boolean;
 }) {
   const [cursor, move] = useState(0);
   function key(i: number, s: number) {
     const pos = (s < 0 ? 4 : s) * 13 + i - 2;
     const n = s < 0 ? unknown(hand, i) : known(hand, i, s);
     const label = (s < 0 ? "" : suits[s]) + ranks[i];
-    const full = hand[i] >= (i < 2 ? 2 : 8) || (s >= 0 && n >= 2);
+    const full =
+      sum(hand) >= 27 || hand[i] >= (i < 2 ? 2 : 8) || (s >= 0 && n >= 2);
     function adjust(delta: number) {
-      if (disabled || (delta > 0 ? full : !n)) return;
+      if (delta > 0 ? full : !n) return;
       const next = Object.assign(blank(), hand);
       next[i] += delta;
       if (s >= 0) next[index(i, s)] += delta;
@@ -306,7 +324,7 @@ function FaceGrid({
         aria-label={(remove ? "减少" : "添加") + label}
         aria-description={`已录入 ${n} 张`}
         title={`${s < 0 && i >= 2 ? "未知花色" : ""}${label} · ${n} 张`}
-        aria-disabled={disabled || (remove ? !n : full)}
+        aria-disabled={remove ? !n : full}
         onClick={() => adjust(remove ? -1 : 1)}
         onKeyDown={(e) => {
           // 每次 Tab 只进入矩阵一次。方向键按实际行列移动，窄窗也遵循视觉位置。
@@ -354,16 +372,293 @@ function FaceGrid({
         <small>王牌</small>
         {key(0, -1)}
         {key(1, -1)}
-        <small>
-          {remove ? "点亮起的牌减一张" : "点击加牌，右键或退格减牌"}
-        </small>
-        <strong>打 {ranks[level]}</strong>
+        {remove && <small>点击已选牌减一张</small>}
       </div>
     </>
   );
 }
+// 弹窗内独立核对，取消或只查看时不打断实时预览，不改动开局草稿。
+function HandEditor({
+  hand,
+  close,
+  apply,
+}: {
+  hand: number[];
+  close: () => void;
+  apply: (v: number[]) => void;
+}) {
+  const [draft, update] = useState(hand);
+  const [remove, minus] = useState(false);
+  const [clearing, confirmClear] = useState(false);
+  const count = sum(draft);
+  const invalid = draft.some((v, i) => v > (i < 2 || i >= 15 ? 2 : 8));
+  function finish() {
+    if (draft.some((v, i) => v !== (hand[i] ?? 0))) apply(draft);
+    close();
+  }
+  return (
+    <Modal
+      className="hand-editor"
+      title={sum(hand) ? "核对手牌" : "手动录入"}
+      close={close}
+    >
+      <div className="hand-toolbar">
+        <strong aria-live="polite">{count} / 27 张</strong>
+        <progress
+          aria-label="已录入手牌"
+          value={Math.min(count, 27)}
+          max="27"
+        />
+        <button aria-pressed={remove} onClick={() => minus(!remove)}>
+          {remove ? "退出减牌" : "减牌"}
+        </button>
+        <button disabled={!count} onClick={() => confirmClear(true)}>
+          清空
+        </button>
+      </div>
+      <div className="hand-keys">
+        <FaceGrid hand={draft} change={update} remove={remove} />
+      </div>
+      <div className="hand-review">
+        {count ? (
+          <div>
+            {describe(draft)
+              .split(" ")
+              .map((label) => (
+                <span
+                  key={label}
+                  className={/^[♥♦]|^大王/.test(label) ? "red-face" : ""}
+                >
+                  {label}
+                </span>
+              ))}
+          </div>
+        ) : (
+          <small>点击加牌，右键或退格减牌</small>
+        )}
+      </div>
+      <div className="hand-actions">
+        <small className={invalid || count > 27 ? "caution" : ""}>
+          {invalid
+            ? "有牌超出数量，请核对"
+            : count > 27
+              ? "请减少 " + (count - 27) + " 张"
+              : count === 27
+                ? "手牌已齐"
+                : "还差 " + (27 - count) + " 张"}
+        </small>
+        <button
+          className="primary"
+          disabled={invalid || count > 27}
+          onClick={finish}
+        >
+          完成
+        </button>
+      </div>
+      {clearing && (
+        <Modal title="清空手牌" close={() => confirmClear(false)}>
+          <p>将清除已录入的 {count} 张手牌。级牌和游戏配置保留。</p>
+          <button
+            className="primary"
+            onClick={() => {
+              update(blank());
+              minus(false);
+              confirmClear(false);
+            }}
+          >
+            确认清空
+          </button>
+        </Modal>
+      )}
+    </Modal>
+  );
+}
+
+// 预览和正式牌账隔离。新牌面立即试算，连续两帧相同才累计，单帧误读不会留在余量里。
+type Reading = { seat: number; faces: string; at: string; id: number };
+type SeatPreview = { last: number[]; cleared: boolean; turn: number };
+export type Readings = {
+  rows: Reading[];
+  previous: string[];
+  seats: SeatPreview[];
+  confirmed: number[];
+  played: number[];
+  opening: number[];
+  turn: number;
+};
+function addCards(a: number[], b: number[]) {
+  return blank().map((_, i) => (a[i] ?? 0) + (b[i] ?? 0));
+}
+
+export function recordFrame(hits: Hit[], old?: Readings): Readings {
+  const previous = seats.map((_, i) =>
+    hits
+      .filter((h) => h.region === i + 1)
+      .sort((a, b) => a.rect.x - b.rect.x)
+      .map((h) => h.label)
+      .join(" "),
+  );
+  const rows = old?.rows.slice() ?? [];
+  const now = new Date();
+  const at = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((v) => String(v).padStart(2, "0"))
+    .join(":");
+  let turn = old?.turn ?? 0;
+  let confirmed = old?.confirmed ?? blank();
+  let played = confirmed;
+  const tracks = previous.map((faces, seat) => {
+    const prior = old?.seats[seat] ?? { last: blank(), cleared: true, turn: 0 };
+    const stable = old?.previous[seat] === faces;
+    if (!faces) {
+      // 只在首次确认清空时标记轮次，整桌短暂被遮住后恢复不会重复扣。
+      return stable && !prior.cleared
+        ? { ...prior, cleared: true, turn: old.turn }
+        : prior;
+    }
+    const cards = handFrom(hits, seat + 1);
+    const last = prior.last;
+    const subset = (a: number[], b: number[]) => a.every((v, i) => v <= b[i]);
+    // 遮挡后重现、局部消失不算新出牌。同家同牌须先清桌且有其他人出牌。
+    if ((!prior.cleared || prior.turn === old?.turn) && subset(cards, last))
+      return prior;
+    const enrich = !prior.cleared && subset(last, cards);
+    const delta = enrich ? cards.map((v, i) => v - last[i]) : cards;
+    if (seat !== 0) {
+      played = addCards(played, delta);
+      if (stable) confirmed = addCards(confirmed, delta);
+    }
+    if (!stable) return prior;
+    // 只把稳定牌面写入记录。动画遮挡解除、花色补全时，原位更新同一手。
+    const row = enrich ? rows.findIndex((r) => r.seat === seat) : -1;
+    if (row >= 0) rows[row] = { ...rows[row], faces };
+    else rows.unshift({ seat, faces, at, id: (rows[0]?.id ?? 0) + 1 });
+    return { last: cards, cleared: false, turn: enrich ? prior.turn : ++turn };
+  });
+  // 已开始出牌后保留此前识别的本家手牌，防止本家出牌使余量反增。
+  const hand = handFrom(hits);
+  const opening =
+    old && (turn || previous.some(Boolean)) && sum(old.opening) > sum(hand)
+      ? old.opening
+      : hand;
+  return {
+    previous,
+    rows: rows.slice(0, 100),
+    seats: tracks,
+    confirmed,
+    played,
+    opening,
+    turn,
+  };
+}
+
+function Readout({ readings }: { readings?: Readings }) {
+  return (
+    <section className="readout" aria-label="当前识别">
+      <strong>当前识别</strong>
+      <div
+        className="reading-list"
+        role="log"
+        tabIndex={0}
+        aria-label="出牌识别记录"
+      >
+        {!readings?.rows.length && <small>等待出牌</small>}
+        {readings?.rows.map((row) => (
+          <div className="reading-line" key={row.id}>
+            <time>{row.at}</time>
+            <b>{seats[row.seat]}</b>
+            <div>
+              {row.faces.split(" ").map((f, i) => (
+                <span
+                  key={i}
+                  className={/^[♥♦]|^大王/.test(f) ? "red-suit" : ""}
+                >
+                  {f}{" "}
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export type Adjustments = Record<number, number[]>;
+// 只在展示时叠加差值，后续识别继续按真实出牌扣减。花色不确定时沿用余牌表的保守下限。
+function corrected(cards: number[], adjustments: Adjustments = {}) {
+  const next = cards.slice();
+  for (const [key, offset] of Object.entries(adjustments)) {
+    const i = Number(key);
+    next[i] = Math.min(i < 2 ? 2 : 8, Math.max(0, cards[i] + offset[0]));
+    if (i < 2) continue;
+    const counts = suits.map((_, s) =>
+      Math.max(0, Math.min(2, known(cards, i, s) + offset[s + 1])),
+    );
+    const excess = Math.max(0, counts.reduce((a, b) => a + b, 0) - next[i]);
+    counts.forEach((n, s) => (next[index(i, s)] = Math.max(0, n - excess)));
+  }
+  return next;
+}
+type Adjust = (rank: number, slot: number, delta: number) => void;
+// 0 为合计，1–4 为花色，5 只改待确认项。点合计不猜测花色。
+function adjustmentFor(
+  raw: number[],
+  shown: number[],
+  adjustments: Adjustments | undefined,
+  apply: (rank: number, offset: number[]) => void,
+): Adjust {
+  return (rank, slot, delta) => {
+    const total = shown[rank] + delta;
+    if (total < 0 || total > (rank < 2 ? 2 : 8)) return;
+    const offset = [...(adjustments?.[rank] ?? [0, 0, 0, 0, 0])];
+    offset[0] = total - raw[rank];
+    if (slot === 5 && unknown(shown, rank) + delta < 0) return;
+    if (slot > 0 && slot < 5) {
+      const n = known(shown, rank, slot - 1) + delta;
+      if (n < 0 || n > 2) return;
+      // 合计单独改过时，保留其余花色当前显示的下限。
+      suits.forEach(
+        (_, s) => (offset[s + 1] = known(shown, rank, s) - known(raw, rank, s)),
+      );
+      offset[slot] += delta;
+    }
+    apply(rank, offset);
+  };
+}
+const adjustTip = "左键加一，右键减一";
+function adjustEvents(adjust: Adjust | undefined, i: number, slot = 0) {
+  if (!adjust) return {};
+  return {
+    onClick: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      adjust(i, slot, 1);
+    },
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      adjust(i, slot, -1);
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      const minus = ["Backspace", "Delete", "-"].includes(e.key);
+      if (minus || ["Enter", " ", "+"].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        adjust(i, slot, minus ? -1 : 1);
+      }
+    },
+  };
+}
 export function Opening({
+  adjustments,
+  setAdjustments,
+  readings,
   table,
+  seenPlay,
+  phase,
+  roundMode,
+  automatic,
+  allowAuto,
+  livePreview,
   profile,
   source,
   hits,
@@ -379,6 +674,15 @@ export function Opening({
   busy,
 }: {
   table: Table;
+  adjustments: Adjustments;
+  setAdjustments: (value: Adjustments) => void;
+  readings?: Readings;
+  seenPlay: boolean;
+  phase: string;
+  roundMode: boolean;
+  automatic: boolean;
+  allowAuto: (v: boolean) => void;
+  livePreview: boolean;
   profile?: Profile;
   source?: string;
   hits?: Hit[];
@@ -396,10 +700,8 @@ export function Opening({
   const builtin = profile?.templates.length === 0;
   const canScan =
     !!source &&
-    ((builtin && !!hits?.length) ||
-      !!profile?.templates.some((t) => t.scope !== "hand"));
+    (builtin || !!profile?.templates.some((t) => t.scope !== "hand"));
   const scan = canScan && !manual;
-  const [remove, minus] = useState(false);
   const labels = new Set(
     profile?.templates.filter((t) => t.scope !== "hand").map((t) => t.label),
   );
@@ -411,17 +713,67 @@ export function Opening({
   const invalid = hand.findIndex((v, i) => v > (i < 2 || i >= 15 ? 2 : 8));
   const observed = hits?.some((h) => h.region !== 0);
   const [checked, verify] = useState(false);
-  useEffect(() => verify(false), [hits]);
+  const observations = hits
+    ?.filter((h) => h.region !== 0)
+    .map((h) => h.region + h.label)
+    .join("|");
+  useEffect(() => verify(false), [observations, source]);
   const [replacement, requestReplacement] = useState<number[]>();
   function replace(v: number[]) {
     if (count && !replacement) return requestReplacement(v);
     requestReplacement(undefined);
     change(v);
     markApplied(v.some(Boolean) ? hits : undefined);
-    minus(false);
   }
+  const [editingHand, editHand] = useState(false);
+
+  const complete = count === 27 && invalid === -1;
+  const needsReview = !!observed || seenPlay;
+  const ready = complete && !needsReview && !phase;
+  const precise = complete && !phase && (!needsReview || checked);
+  const partial = !!source && !precise;
+  const estimate = !precise && source && readings;
+  const base = estimate && applied ? estimate.opening : hand;
+  const rawBalance = outside(estimate ? addCards(base, estimate.played) : base);
+  const balance = corrected(rawBalance, adjustments);
+  const total = sum(balance);
+  const stable = useRef({ key: "", n: 0 });
+  const auto =
+    automatic && livePreview && scan && builtin && !editingHand && applied;
+  const start = () =>
+    table.send({
+      kind: "start",
+      adjustments: Object.entries(adjustments).map(([rank, offset]) => [
+        Number(rank),
+        offset,
+      ]),
+      continuous: automatic && scan && builtin && roundMode,
+      level,
+      hand,
+      source: scan ? source : undefined,
+      profile: scan ? profile : undefined,
+    });
+  // 只累计新的识别帧。暂停、切源、级牌变动和手工核对都会中断自动开局。
+  useEffect(() => {
+    if (
+      !auto ||
+      !ready ||
+      table.pending ||
+      table.message ||
+      document.hidden ||
+      document.querySelector("dialog[open]")
+    ) {
+      stable.current = { key: "", n: 0 };
+      return;
+    }
+    const key = [source, level, ...hand].join(",");
+    const last = stable.current;
+    stable.current = { key, n: last.key === key ? last.n + 1 : 1 };
+    if (stable.current.n === 3) void start();
+  }, [hits, auto, level, source, ready, table.pending, table.message]);
   const problem =
-    scan && observed && !checked
+    phase ||
+    (scan && needsReview && !checked && complete
       ? "请核对出牌区后继续"
       : invalid !== -1
         ? (invalid < 15
@@ -429,18 +781,64 @@ export function Opening({
             : suits[Math.floor((invalid - 15) / 13)] +
               ranks[2 + ((invalid - 15) % 13)]) + " 超出牌数，请修正"
         : count < 27
-          ? "还需录入 " + (27 - count) + " 张"
+          ? partial && scan
+            ? needsReview
+              ? "已有人出牌，请等下一局"
+              : count
+                ? "等待完整手牌"
+                : "等待发牌"
+            : count
+              ? "还需录入 " + (27 - count) + " 张"
+              : "请先选牌桌或录入手牌"
           : count > 27
             ? "请减少 " + (count - 27) + " 张"
-            : "请确认进还贡已结束，桌面尚未出牌";
+            : auto
+              ? "等待稳定牌面"
+              : "请核对级牌与手牌");
   return (
     <section className="desk setup-desk">
       <div className="setup-panel">
         <div className="setup-top">
-          <h1>掼蛋开局</h1>
+          <h1>掼蛋</h1>
           {tools}
         </div>
         <div className="setup-content">
+          <div className="stock-heading">
+            <strong>{precise ? "其余三家" : "剩余牌"}</strong>
+            <span>
+              {total} 张 ·{" "}
+              {precise
+                ? "预览"
+                : needsReview
+                  ? "估算"
+                  : count
+                    ? "预览"
+                    : "两副牌"}
+            </span>
+            <Hint text="左键加一，右键减一。两副牌共 108 张，减去本家手牌和其余三家已出的牌。本家出牌不重复扣。中途接入只能扣除看到的牌，问号表示花色待确认。" />
+          </div>
+          <Stock
+            cards={balance}
+            adjust={adjustmentFor(
+              rawBalance,
+              balance,
+              adjustments,
+              (rank, offset) => {
+                const next = { ...adjustments };
+                if (offset.some(Boolean)) next[rank] = offset;
+                else delete next[rank];
+                setAdjustments(next);
+              },
+            )}
+            adjustments={adjustments}
+            level={level}
+            preview={!precise}
+            played={
+              partial
+                ? (readings?.previous.slice(1) ?? ["", "", ""])
+                : undefined
+            }
+          />
           <div className="levels" role="group" aria-label="本局级牌">
             <small>级牌</small>
             {ranks.slice(2).map((r, i) => (
@@ -456,91 +854,78 @@ export function Opening({
           </div>
           <div className="hand-heading">
             <h3 aria-live="polite">本家手牌　{count} / 27</h3>
+            <Hint text="录入时暂时停止采集，取消后恢复。修改并完成后会暂停预览。" />
             <progress
               value={Math.min(count, 27)}
               max="27"
               aria-label="手牌录入进度"
             />
             <div className="spacer" />
-            {hits && !applied && (
-              <button
-                disabled={busy || !hits.some((h) => h.region === 0)}
-                onClick={() => replace(handFrom(hits))}
-              >
+            <button
+              aria-haspopup="dialog"
+              disabled={busy || table.pending}
+              onClick={() => editHand(true)}
+            >
+              {count ? "核对手牌" : "手动录入"}
+            </button>
+            {hits && !applied && hits.some((h) => h.region === 0) && (
+              <button disabled={busy} onClick={() => replace(handFrom(hits))}>
                 {count
                   ? "替换为识别结果 · " + sum(handFrom(hits)) + " 张"
                   : "带入手牌识别"}
               </button>
             )}
-            <button
-              aria-pressed={remove}
-              disabled={busy}
-              onClick={() => minus(!remove)}
-            >
-              {remove ? "退出减牌" : "减牌"}
-            </button>
-            <button disabled={busy || !count} onClick={() => replace(blank())}>
-              清空
-            </button>
           </div>
-          <FaceGrid
-            hand={hand}
-            change={change}
-            remove={remove}
-            level={level}
-            disabled={busy}
-          />
-          {count > 0 && (
-            <div className="hand-review">
-              <small>{applied && hits ? "当前手牌" : "已录入"}</small>
-              <span>{describe(hand)}</span>
+        </div>
+        {source && <Readout readings={readings} />}
+        {source && !canScan && !builtin && (
+          <small className="setup-note">缺少出牌模板，可手动记牌。</small>
+        )}
+        {scan &&
+          ((needsReview && complete) ||
+            (!builtin && incomplete) ||
+            source.startsWith("m-")) && (
+            <div className="setup-note caution">
+              {source.startsWith("m-") && <span>请勿遮挡截图区域。</span>}
+              {!builtin && incomplete && <span>出牌模板不全，可能漏牌。</span>}
+              {needsReview && complete && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => verify(e.target.checked)}
+                  />
+                  已核对桌面，尚未出牌
+                </label>
+              )}
             </div>
           )}
-          {hits && !hits.some((h) => h.region === 0) && (
-            <p className="caution">
-              未识别到手牌，请检查遮挡与识别区域，或手动录入。
-            </p>
-          )}
-        </div>
-        {source && !canScan && (
-          <small className="setup-note">
-            {builtin
-              ? "未检测到牌面，请重新识别或手动记牌。"
-              : "缺少出牌模板，可手动记牌或在游戏配置中标注。"}
-          </small>
-        )}
-        {scan && (observed || incomplete || source.startsWith("m-")) && (
-          <div className="setup-note caution">
-            {source.startsWith("m-") && (
-              <span>请将牌镜和悬浮窗移出采集区。</span>
-            )}
-            {builtin ? (
-              <span>免标注识别可能漏牌，请核对点数与花色。</span>
-            ) : (
-              incomplete && <span>出牌模板不全，可能漏牌，请核对并补录。</span>
-            )}
-            {observed && (
+        <div className="setup-foot">
+          {canScan && (
+            <details className="scan-options">
+              <summary>记牌方式</summary>
               <label>
                 <input
                   type="checkbox"
-                  checked={checked}
-                  onChange={(e) => verify(e.target.checked)}
+                  checked={!manual}
+                  onChange={(e) => setManual(!e.target.checked)}
                 />
-                出牌区有匹配，我已核对且尚未出牌
+                持续识别四家出牌
               </label>
-            )}
-          </div>
-        )}
-        <div className="setup-foot">
-          {canScan && (
-            <label>
-              <input
-                type="checkbox"
-                checked={!manual}
-                onChange={(e) => setManual(!e.target.checked)}
-              />
-              持续识别四家出牌
-            </label>
+              {scan && builtin && (
+                <div className="auto-choice">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={automatic}
+                      onChange={(e) => allowAuto(e.target.checked)}
+                    />
+                    自动开局与换局
+                  </label>
+                  <Hint text="手牌稳定后自动开局。Mac 微信经典场可自动换局，需保留左上角级牌和完整牌桌。" />
+                </div>
+              )}
+            </details>
           )}
           <small
             role="status"
@@ -555,46 +940,50 @@ export function Opening({
               count !== 27 ||
               table.pending ||
               invalid !== -1 ||
-              (scan && observed && !checked)
+              !!phase ||
+              (scan && needsReview && !checked)
             }
-            onClick={() =>
-              table.send({
-                kind: "start",
-                level,
-                hand,
-                source: scan ? source : undefined,
-                profile: scan ? profile : undefined,
-              })
-            }
+            onClick={start}
           >
-            {scan ? "确认并自动记牌" : "确认并手动记牌"}
+            开始记牌
           </button>
         </div>
       </div>
+      {editingHand && (
+        <HandEditor
+          hand={hand}
+          close={() => editHand(false)}
+          apply={(next) => {
+            change(next);
+            // 手动核对后保留原识别结果，清空后也能再次带入。
+            markApplied(undefined);
+          }}
+        />
+      )}
       {replacement && (
-        <Modal
-          title={sum(replacement) ? "替换手牌" : "清空手牌"}
-          close={() => requestReplacement(undefined)}
-        >
+        <Modal title="替换手牌" close={() => requestReplacement(undefined)}>
           <p>
-            将清除已录入的 {count} 张手牌。
-            {sum(replacement)
-              ? "新手牌为 " + describe(replacement)
-              : "级牌和游戏配置保留。"}
+            将清除已录入的 {count} 张手牌。 新手牌为 {describe(replacement)}
           </p>
           <button className="primary" onClick={() => replace(replacement)}>
-            {sum(replacement) ? "确认替换" : "确认清空"}
+            确认替换
           </button>
         </Modal>
       )}
     </section>
   );
 }
-function Balance({ game: g }: { game: Game }) {
+function Balance({ game: g, adjust }: { game: Game; adjust?: Adjust }) {
   return (
     <div className="balance" aria-label="其余三家点数分布">
       {ranks.map((r, i) => (
         <div
+          role={adjust ? "button" : undefined}
+          tabIndex={adjust ? 0 : undefined}
+          aria-label={adjust ? "微调" + r : undefined}
+          data-adjusted={g.adjustments?.[i] ? true : undefined}
+          title={adjust ? adjustTip : undefined}
+          {...adjustEvents(adjust, i)}
           className={
             (g.others[i] ? "" : "zero ") + (g.level === i ? "level" : "")
           }
@@ -605,12 +994,21 @@ function Balance({ game: g }: { game: Game }) {
           {i >= 2 && (
             <small className="suit-counts">
               {suits.map((s, j) => (
-                <span className={j % 2 ? "red-suit" : ""} key={s}>
+                <span
+                  {...adjustEvents(adjust, i, j + 1)}
+                  className={j % 2 ? "red-suit" : ""}
+                  key={s}
+                >
                   {s}
                   {known(g.others, i, j) || "·"}
                 </span>
               ))}
-              <span title="花色待确认">?{unknown(g.others, i) || "·"}</span>
+              <span
+                {...adjustEvents(adjust, i, 5)}
+                title={adjust ? "花色待确认 · " + adjustTip : "花色待确认"}
+              >
+                ?{unknown(g.others, i) || "·"}
+              </span>
             </small>
           )}
         </div>
@@ -629,128 +1027,259 @@ function Seats({ game: g }: { game: Game }) {
     </div>
   );
 }
-function Inventory({ game: g }: { game: Game }) {
-  const [own, setOwn] = useState(false);
-  const cards = own ? g.hand : g.others;
+// 从两副牌中扣除已知牌。未知花色可能占用任意同点数的牌，只显示确定剩余的下限。
+function outside(hand: number[]) {
+  const cards = blank();
+  ranks.forEach((_, i) => {
+    if (i < 2) {
+      cards[i] = Math.max(0, 2 - hand[i]);
+      return;
+    }
+    // 同花同点最多两张，避免误识别导致各花色之和超过点数余量。
+    const uncertain = Math.max(0, unknown(hand, i));
+    let remaining = 0;
+    suits.forEach((_, s) => {
+      const available = Math.max(0, 2 - known(hand, i, s));
+      remaining += available;
+      cards[index(i, s)] = Math.max(0, available - uncertain);
+    });
+    cards[i] = Math.max(0, remaining - uncertain);
+  });
+  return cards;
+}
+
+// A 可在两端，红桃级牌作为配牌时不能同时充当原牌。只判断三家合计的可能性。
+function Flushes({
+  cards,
+  level,
+  left,
+  compact = false,
+}: {
+  compact?: boolean;
+  cards?: number[];
+  level: number;
+  left?: number[];
+}) {
+  const order = [3, 2, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3];
+  const uncertain =
+    cards && ranks.some((_, i) => i >= 2 && unknown(cards, i) > 0);
+  const possible = (s: number) => {
+    if (!cards || (left && Math.max(...left.slice(1)) < 5)) return false;
+    const wild = known(cards, level, 1);
+    return order
+      .slice(0, 10)
+      .some(
+        (_, start) =>
+          order
+            .slice(start, start + 5)
+            .filter((i) => (s === 1 && i === level) || !known(cards, i, s))
+            .length <= wild,
+      );
+  };
   return (
-    <section className="inventory">
-      <div className="section-head">
-        <div className="bar">
-          <button aria-pressed={!own} onClick={() => setOwn(false)}>
-            其余三家
-          </button>
-          <button aria-pressed={own} onClick={() => setOwn(true)}>
-            本家余牌 · {g.left[0]}
-          </button>
-        </div>
-        <small>？花色待确认　· 无已确认张数</small>
-      </div>
-      <div className="stock-blocks">
-        {[
-          [0, 8],
-          [8, 15],
-        ].map(([start, end]) => (
-          <table
-            key={start}
-            aria-label={
-              (own ? "本家" : "其余三家") +
-              "余牌 " +
-              ranks[start] +
-              " 至 " +
-              ranks[end - 1]
-            }
+    <div className="flushes">
+      同花顺{" "}
+      {!compact && (
+        <Hint text="按三家余牌合计推算，红桃级牌可代用。亮色表示仍有可能，不代表某一家持有。花色不全时问号表示无法排除。" />
+      )}
+      {suits.map((s, j) => {
+        const yes = possible(j);
+        const unsure =
+          !yes && uncertain && (!left || Math.max(...left.slice(1)) >= 5);
+        const label =
+          suitNames[j] +
+          (!cards ? "待开局" : yes ? "可能" : unsure ? "待核对" : "已排除");
+        return (
+          <span
+            key={s}
+            title={label}
+            aria-label={label}
+            className={yes ? (j % 2 ? "possible red" : "possible") : ""}
           >
-            <thead>
-              <tr>
-                <th scope="col">牌面</th>
-                {ranks.slice(start, end).map((r, i) => (
-                  <th
-                    key={r}
-                    scope="col"
-                    className={start + i === g.level ? "focus-rank" : ""}
+            {s}
+            {unsure ? "?" : ""}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function Stock({
+  adjust,
+  adjustments,
+  cards,
+  level,
+  played,
+  preview = false,
+  own = false,
+  left,
+}: {
+  adjust?: Adjust;
+  adjustments?: Adjustments;
+  cards?: number[];
+  level: number;
+  played?: string[];
+  preview?: boolean;
+  own?: boolean;
+  left?: number[];
+}) {
+  const pending =
+    cards && ranks.some((_, i) => i >= 2 && unknown(cards, i) > 0);
+  return (
+    <div className="stock-blocks">
+      <table
+        aria-label={preview ? "剩余牌预览" : own ? "本家余牌" : "其余三家余牌"}
+      >
+        <thead>
+          <tr>
+            <th scope="col">{adjust ? "微调" : "牌"}</th>
+            {ranks.map((r, i) => (
+              <th
+                key={r}
+                scope="col"
+                aria-label={r}
+                className={i === level ? "focus-rank" : ""}
+              >
+                {adjust ? (
+                  <button
+                    className="adjust-rank"
+                    aria-label={"微调" + r}
+                    title={adjustTip}
+                    data-adjusted={adjustments?.[i] ? true : undefined}
+                    {...adjustEvents(adjust, i)}
                   >
-                    {r}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {["合计", ...suits, "?"].map((s, j) => (
-                <tr
-                  key={s}
-                  className={
-                    j === 0
-                      ? "stock-total"
-                      : j === 2 || j === 4
-                        ? "red-suit"
-                        : ""
-                  }
-                >
-                  <th
-                    scope="row"
-                    aria-label={
-                      suitNames[j - 1] ?? (j === 5 ? "未知花色" : "合计")
-                    }
-                  >
-                    {s}
-                  </th>
-                  {ranks.slice(start, end).map((r, k) => {
-                    const i = start + k;
-                    const n =
-                      j === 0
+                    {i < 2 ? r[0] : r}
+                  </button>
+                ) : i < 2 ? (
+                  r[0]
+                ) : (
+                  r
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {["余", ...suits, ...(pending ? ["?"] : [])].map((s, j) => {
+            const name = suitNames[j - 1] ?? (j === 5 ? "待确认花色" : "合计");
+            return (
+              <tr
+                key={s}
+                className={
+                  j === 0
+                    ? "stock-total"
+                    : j === 2 || j === 4
+                      ? "stock-red"
+                      : ""
+                }
+              >
+                <th scope="row" aria-label={name} title={name}>
+                  {s}
+                </th>
+                {ranks.map((r, i) => {
+                  const n =
+                    !cards || (j > 0 && i < 2)
+                      ? null
+                      : j === 0
                         ? cards[i]
-                        : i < 2
-                          ? null
-                          : j === 5
-                            ? unknown(cards, i)
-                            : known(cards, i, j - 1);
-                    return (
-                      <td
-                        key={r}
-                        className={
-                          (i === g.level ? "focus-rank " : "") +
-                          (!n ? "none-left" : "")
-                        }
-                        title={
-                          r +
-                          " · " +
-                          (suitNames[j - 1] ??
-                            (j === 5 ? "未知花色" : "合计")) +
-                          " " +
-                          (n ?? "不适用")
-                        }
-                      >
-                        {n === null ? "" : j === 0 ? n : n || "·"}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        : j === 5
+                          ? unknown(cards, i)
+                          : known(cards, i, j - 1);
+                  return (
+                    <td
+                      {...adjustEvents(n === null ? undefined : adjust, i, j)}
+                      tabIndex={adjust && n !== null ? -1 : undefined}
+                      data-editable={adjust && n !== null ? true : undefined}
+                      key={r}
+                      className={
+                        (i === level ? "focus-rank " : "") +
+                        (!n ? "none-left" : "")
+                      }
+                      title={
+                        r +
+                        " · " +
+                        name +
+                        " " +
+                        (n ?? (!cards ? "待开局" : "不适用")) +
+                        (adjust && n !== null ? " · " + adjustTip : "")
+                      }
+                    >
+                      {n === null
+                        ? !cards && j === 0
+                          ? "–"
+                          : i >= 2
+                            ? "·"
+                            : ""
+                        : j === 0
+                          ? n
+                          : n || "·"}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!own &&
+        (played ? (
+          <div className="flushes seat-faces">
+            {played.map((faces, i) => (
+              <div key={i}>
+                <small>{seats[i + 1]}</small>
+                <b title={faces}>
+                  {faces
+                    ? faces.split(" ").map((label, j) => (
+                        <span
+                          key={j}
+                          className={
+                            /^[♥♦]|^大王/.test(label) ? "stock-red" : ""
+                          }
+                        >
+                          {label}{" "}
+                        </span>
+                      ))
+                    : "–"}
+                </b>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Flushes cards={cards} level={level} left={left} />
         ))}
-      </div>
-    </section>
+    </div>
+  );
+}
+function OwnCheck({ game: g }: { game: Game }) {
+  const [own, setOwn] = useState(false);
+  return (
+    <>
+      <button className="own-check" onClick={() => setOwn(true)}>
+        本家余牌 · {g.left[0]}
+      </button>
+      {own && (
+        <Modal title="本家余牌" close={() => setOwn(false)}>
+          <Stock cards={g.hand} level={g.level} own />
+          <p>{describe(g.hand) || "已出完"}</p>
+          <button onClick={() => setOwn(false)}>其余三家</button>
+        </Modal>
+      )}
+    </>
   );
 }
 function History({
   game: g,
   edit,
-  all,
   seat,
 }: {
   game: Game;
   edit: (entry: Entry) => void;
-  all: boolean;
   seat: number;
 }) {
   return (
     <>
-      {!g.entries.length && (
-        <p>
-          暂无出牌。{g.live ? "连续两帧稳定后记入。" : "点击补录添加第一手。"}
-        </p>
-      )}
+      {!g.entries.length && <p>{g.live ? "等待出牌" : "暂无出牌"}</p>}
       {g.entries.length > 0 &&
         seat >= 0 &&
         !g.entries.some((e) => e.play.seat === seat) && <p>该座位暂无出牌。</p>}
@@ -758,9 +1287,14 @@ function History({
         .map((e, i) => ({ e, no: i + 1 }))
         .reverse()
         .filter(({ e }) => seat < 0 || e.play.seat === seat)
-        .slice(0, all ? undefined : 3)
+
         .map(({ e, no }) => (
-          <button className="history-line" key={e.id} onClick={() => edit(e)}>
+          <button
+            disabled={!!g.waiting}
+            className="history-line"
+            key={e.id}
+            onClick={() => edit(e)}
+          >
             <span>#{no}</span>
             <b>{seats[e.play.seat]}</b>
             <strong>{describe(e.play.cards)}</strong>
@@ -780,10 +1314,18 @@ export function Running({
   setup?: () => void;
   floating?: boolean;
 }) {
-  const g = table.game!;
+  const raw = table.game!;
+  const g = { ...raw, others: corrected(raw.others, raw.adjustments) };
+  const adjust = adjustmentFor(
+    raw.others,
+    g.others,
+    g.adjustments,
+    (rank, offset) => void table.send({ kind: "adjust", rank, offset }),
+  );
   const [draft, setDraft] = useState<{
     id?: number;
     play: Play;
+    resolving: boolean;
     revision: number;
   }>();
   const [records, expand] = useState(false);
@@ -810,60 +1352,90 @@ export function Running({
     confirm(false);
     notify("");
   }
-  function edit(entry?: Entry, position = 1) {
+  function edit(entry?: Entry, position = 1, review?: Play) {
     if (floating) control("size", 3);
     notify("");
     setDraft({
       id: entry?.id,
-      play: entry?.play ?? { cards: blank(), seat: position },
+      resolving: !!review,
+      play: review ?? entry?.play ?? { cards: blank(), seat: position },
       revision: table.revision,
     });
   }
   async function commit(play?: Play) {
     if (table.revision !== draft?.revision) {
-      notify("牌局已变化，请取消并重新核对");
+      notify("刚有新出牌，请关闭后重新核对。");
       return;
     }
-    if (await send({ kind: "edit", id: draft?.id, play })) close();
+    if (
+      await send(
+        draft?.resolving && play
+          ? { kind: "resolve", play }
+          : { kind: "edit", id: draft?.id, play },
+      )
+    )
+      close();
   }
-  const status = g.paused
-    ? "已暂停 · 记录待核对"
-    : g.live
-      ? g.limited
-        ? "自动识别 · 请核对"
-        : "自动识别"
-      : "手动记牌";
+  const status = g.auto_hold
+    ? "待核对 · 仍在看牌桌"
+    : g.paused
+      ? "已暂停"
+      : (g.waiting ??
+        (g.live ? (g.limited ? "实时记牌 · 待核对" : "实时记牌") : "手动记牌"));
   const title = (
     <>
       <strong>
-        其余三家 {g.limited || g.paused ? "约 " : ""}
+        {g.waiting ? "上局三家 " : "其余三家 "}
+        {g.limited || g.paused ? "约 " : ""}
         {sum(g.others)} 张
       </strong>
       <span>打 {ranks[g.level]}</span>
-      <span className={g.paused ? "caution" : ""}>{status}</span>
+      <span className={g.paused ? "caution" : g.live ? "live-dot" : ""}>
+        {status}
+      </span>
     </>
+  );
+  const review = g.review;
+  const reviewButton = review && (
+    <button
+      className="primary"
+      onClick={() => edit(undefined, review.seat, review)}
+    >
+      核对这手
+    </button>
   );
   const buttons = (
     <>
+      {floating && reviewButton}
+      {!floating && g.auto_hold && (
+        <button onClick={() => send({ kind: "pause" })}>停止采集</button>
+      )}
+      {(!review || floating) && (g.live || g.paused || records || floating) && (
+        <button
+          disabled={!g.waiting && g.left.filter((v) => v === 0).length >= 3}
+          onClick={() => send({ kind: g.paused ? "resume" : "pause" })}
+        >
+          {review ? "跳过这手" : g.paused ? "继续记牌" : "暂停"}
+        </button>
+      )}
       <button
-        disabled={g.left.filter((v) => v === 0).length >= 3}
-        onClick={() => send({ kind: g.paused ? "resume" : "pause" })}
+        disabled={!!g.waiting || !g.can_undo}
+        onClick={() => send({ kind: "undo" })}
       >
-        {g.paused ? "核对后继续" : "暂停"}
-      </button>
-      <button disabled={!g.can_undo} onClick={() => send({ kind: "undo" })}>
         撤销
       </button>
-      <button className="primary" onClick={() => edit()}>
-        补录
-      </button>
+      {floating && !review && !g.waiting && (
+        <button className="primary" onClick={() => edit()}>
+          补录
+        </button>
+      )}
       {floating && (
-        <button disabled={!last} onClick={() => edit(last)}>
+        <button disabled={!last || !!g.waiting} onClick={() => edit(last)}>
           修正
         </button>
       )}
       {!floating && <button onClick={() => control("open")}>悬浮窗</button>}
-      <button onClick={() => confirm(true)}>重置</button>
+      <button onClick={() => confirm(true)}>结束本局</button>
     </>
   );
   return (
@@ -877,8 +1449,11 @@ export function Running({
             }}
           >
             {title}
+            {mode !== 2 && (
+              <Flushes compact cards={g.others} level={g.level} left={g.left} />
+            )}
           </div>
-          <Balance game={g} />
+          <Balance game={g} adjust={g.waiting ? undefined : adjust} />
           {g.warning && <small className="caution">{g.warning}</small>}
           {mode !== 0 && (
             <>
@@ -964,22 +1539,45 @@ export function Running({
           </div>
           {g.warning && (
             <div className="attention" role="alert">
-              {g.warning}
-              {g.live && <button onClick={setup}>检查来源</button>}
+              <div>
+                {g.warning}
+                {review && (
+                  <strong className="review-cards">
+                    {describe(review.cards)}
+                  </strong>
+                )}
+              </div>
+              {review && (
+                <button onClick={() => send({ kind: "resume" })}>
+                  跳过这手
+                </button>
+              )}
+              {reviewButton}
+              {g.capture_issue && <button onClick={setup}>重选画面</button>}
             </div>
           )}
+          <Stock
+            adjust={g.waiting ? undefined : adjust}
+            adjustments={g.adjustments}
+            cards={g.others}
+            level={g.level}
+            left={g.left}
+          />
           <div className="positions" aria-label="按座位补录">
             {seats.map((name, i) => (
               <button
                 key={name}
                 disabled={
+                  !!g.waiting ||
                   !g.left[i] ||
                   table.pending ||
                   g.left.filter((v) => v === 0).length >= 3
                 }
                 aria-label={"补录" + name + "出牌"}
                 title={"补录" + name + "出牌"}
-                onClick={() => edit(undefined, i)}
+                onClick={() =>
+                  edit(undefined, i, review?.seat === i ? review : undefined)
+                }
               >
                 <span>{name}</span>
                 <b>{g.left[i]}</b>
@@ -987,7 +1585,6 @@ export function Running({
               </button>
             ))}
           </div>
-          <Inventory game={g} />
           <div className="history-head">
             <h3>
               {records ? "本局出牌" : "最近出牌"} · {g.entries.length} 手
@@ -1005,24 +1602,38 @@ export function Running({
                 ))}
               </div>
             )}
-            <button
-              aria-expanded={records}
-              onClick={() => {
-                expand(!records);
-                filterSeat(-1);
-              }}
-            >
-              {records ? "收起记录" : "牌局记录"}
-            </button>
+            <div className="bar">
+              {records && <OwnCheck game={g} />}
+              <button
+                aria-expanded={records}
+                onClick={() => {
+                  expand(!records);
+                  filterSeat(-1);
+                }}
+              >
+                {records ? "收起记录" : "牌局记录"}
+              </button>
+            </div>
           </div>
-          <History game={g} edit={edit} all={records} seat={seat} />
+          <div
+            className="reading-list played-history"
+            tabIndex={0}
+            aria-label="出牌记录"
+          >
+            <History game={g} edit={edit} seat={seat} />
+          </div>
         </section>
       )}
       {table.message && !draft && !reset && (
         <div role="alert">{table.message}</div>
       )}
       {draft && (
-        <Modal title={draft.id ? "修正出牌" : "补录出牌"} close={close}>
+        <Modal
+          title={
+            draft.resolving ? "核对这手" : draft.id ? "修正出牌" : "补录出牌"
+          }
+          close={close}
+        >
           <div className="bar">
             {seats.map((name, i) => (
               <button
@@ -1055,15 +1666,15 @@ export function Running({
               disabled={!sum(draft.play.cards) || table.pending}
               onClick={() => commit(draft.play)}
             >
-              确认入账
+              {draft.resolving ? "记下并继续" : "记下"}
             </button>
           </div>
         </Modal>
       )}
       {reset && (
-        <Modal title="重置本局" close={close}>
+        <Modal title="结束本局" close={close}>
           <p>
-            将停止采集并清除当前手牌和全部出牌记录。保存的游戏配置不受影响。
+            结束后停止记牌，清空本局手牌和出牌记录。已保存的配置和模板会保留。
           </p>
           <button
             className="primary"
@@ -1071,7 +1682,7 @@ export function Running({
               if (await send({ kind: "reset" })) close();
             }}
           >
-            确认重置
+            确认结束
           </button>
         </Modal>
       )}
@@ -1087,9 +1698,11 @@ export function Counter() {
   );
 }
 export function Settings({
+  advanced,
   table,
   children,
 }: {
+  advanced: () => void;
   table: Table;
   children: ReactNode;
 }) {
@@ -1098,8 +1711,10 @@ export function Settings({
     <section className="desk">
       <div className="opening">
         <h1>设置</h1>
-        <h3>悬浮窗</h3>
-        <p>拖动顶部移动窗口。在「更多」中调整显示方式、透明度和穿透。</p>
+        <h3>
+          悬浮窗{" "}
+          <Hint text="拖动顶部移动悬浮窗。在「更多」中调整显示、透明度和穿透。" />
+        </h3>
         <div className="bar">
           <button disabled={!table.game} onClick={() => table.control("open")}>
             显示悬浮窗
@@ -1119,7 +1734,11 @@ export function Settings({
                   localStorage.setItem("pause-key", letter);
                   table.notify("");
                 } catch (e) {
-                  table.notify(String(e));
+                  table.notify(
+                    typeof e === "string" && /[一-龥]/.test(e)
+                      ? e
+                      : "操作没成功，请稍后重试。",
+                  );
                 }
               }}
             >
@@ -1127,11 +1746,20 @@ export function Settings({
             </button>
           ))}
         </div>
+        <button
+          className="advanced-link"
+          aria-label="高级识别"
+          onClick={advanced}
+        >
+          <strong>高级识别</strong>
+          <small>牌桌区域与识别模板</small>
+          <span aria-hidden="true">›</span>
+        </button>
         {children}
-        <h3>退出</h3>
-        <p>
-          当前牌局只在内存中保留。关闭主窗后可从托盘返回或暂停采集，退出将结束本局。
-        </p>
+        <h3>
+          退出{" "}
+          <Hint text="关闭主窗后仍可从托盘返回或暂停记牌。退出应用将结束本局。" />
+        </h3>
         <button
           onClick={() => {
             if (!table.game || window.confirm("退出将丢失当前牌局，确认退出？"))

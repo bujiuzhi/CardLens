@@ -1,10 +1,11 @@
 [package]
 name = "cardlens"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 publish = false
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -23,15 +24,29 @@ tauri-plugin-updater = "2.14.1"
 xcap = { version = "0.11.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSRunningApplication", "libc"] }
 objc2 = "0.6"
 block2 = "0.6"
-objc2-core-graphics = { version="0.3", default-features=false, features= ["CGImage", "CGDataProvider"] }
+objc2-core-foundation = { version="0.3", default-features=false, features= ["CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version="0.3", default-features=false, features= ["CGImage", "CGDataProvider", "CGWindow", "CGGeometry"] }
 objc2-foundation = { version="0.3", default-features=false, features= ["NSError", "NSArray", "NSString"] }
 objc2-screen-capture-kit = { version="0.3", default-features=false, features= ["SCShareableContent", "SCScreenshotManager", "SCStream", "block2", "libc", "objc2-core-graphics", "objc2-core-foundation"] }
 
 [profile.dev.package.cardlens]
 opt-level = 2
+
+# 开发态也要在采样周期内完成整帧转换，避免漏掉动画后的短暂牌面。
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package."base64:0.23.1"]
+opt-level = 3
 
 [dev-dependencies]
 minisign-verify = "0.3.2"

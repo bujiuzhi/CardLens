@@ -64,11 +64,7 @@ export function HandPreview({
               ))}
           </svg>
         </div>
-        <p>
-          黄色框表示原始匹配。
-          {hand.map((h) => h.label).join(" ") || "未匹配到手牌"}
-        </p>
-        <small>手动修改不会改变原图。关闭后可补录或减牌。</small>
+        <p>{hand.map((h) => h.label).join(" ") || "未匹配到手牌"}</p>
       </dialog>
     </>
   );

@@ -113,6 +113,12 @@
       await invoke("counter", { op: "open", value: null });
       step = 7;
       await seen(79);
+      // 主窗必须与悬浮窗同账。三张自有 A 和两张已打出的 A 均应扣除。
+      const stock = document.querySelector(".active-table .stock-blocks");
+      const totals = [...stock.querySelectorAll(".stock-total td")].map(c => Number(c.textContent));
+      if (totals.length !== 15 || totals[3] !== 3 || totals.reduce((a,b)=>a+b,0)!==79 ||
+          stock.querySelectorAll(".flushes span[aria-label]").length!==4 ||
+          stock.scrollWidth > stock.clientWidth || innerHeight <= innerWidth) throw Error("余牌或竖向布局异常");
       for (const [op, value] of [
         ["pin", 0],
         ["pin", 1],
@@ -155,7 +161,9 @@
         await sleep(100);
       }
       const lost=(await invoke("table_state")).game;
-      if(!lost.paused||!lost.warning.includes('捕获')||lost.entries.length!==1)throw Error();
+      if(!lost.paused || !lost.capture_issue || !lost.warning.includes("看不到牌桌") || lost.entries.length!==1) throw Error();
+      for(let i=0;i<20 && !document.querySelector(".attention button");i++) await sleep(50);
+      if(document.querySelector(".attention button")?.textContent !== "重选画面") throw Error();
       await action({kind:"rebind",source:target.key,profile});
       await action({kind:"resume"});
       await sleep(800);

@@ -75,7 +75,7 @@ impl Ink {
         None
     }
     fn suit(&self) -> Option<&'static str> {
-        // 经典场的星形标记遮住了原花色，只记录可见点数。
+        // 经典场用红色空心星标记红桃级牌。按实体花色记账，不能按代用点数扣牌。
         if self.red
             && (0.99..1.17).contains(&self.ratio())
             && (0.15..0.32).contains(&self.density)
@@ -83,7 +83,7 @@ impl Ink {
             && self.cells[4][1] > 0.25
             && self.cells[0][0] + self.cells[0][2] < 0.33
         {
-            return Some("");
+            return Some("♥");
         }
         if !(0.8..1.27).contains(&self.ratio()) || !(0.4..0.83).contains(&self.density) {
             return None;
@@ -225,12 +225,21 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
     let mut hits = vec![];
     for (region, zone) in zones.iter().enumerate().skip(skip) {
         let hand = region == 0;
-        // 托管、结算遮罩会把整块牌面压暗。只在未匹配时再尝试暗色阈值。
+        // 托管遮罩可能只压暗手牌下半行。暗色阈值只补缺失位置。
         for dim in [false, true] {
             let start = hits.len();
             let parts = components(img, *zone, unit, dim)?;
             let emit = |hits: &mut Vec<Hit>, label: String, a: &Ink, b: &Ink| {
                 let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                if dim
+                    && hand
+                    && hits[..start].iter().any(|hit| {
+                        (hit.rect.x as f32 * w - x as f32).abs() < 12. * unit
+                            && (hit.rect.y as f32 * h - y as f32).abs() < 12. * unit
+                    })
+                {
+                    return;
+                }
                 hits.push(Hit {
                     label,
                     region,
@@ -262,7 +271,9 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                         }
                     }
                 }
-                if !(if hand { 44.0..64.0 } else { 38.0..57.0 }).contains(&height) {
+                // 结算时未打出的余牌会缩小后亮出，避免与最后一手同时入账。
+                // 按 1800 宽归一化，常规出牌点数高约 46–52，缩小的余牌约 41。
+                if !(if hand { 44.0..64.0 } else { 44.0..57.0 }).contains(&height) {
                     continue;
                 }
                 let ten = parts.iter().find(|p| {
@@ -277,6 +288,7 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                     continue;
                 };
                 let left = ten.unwrap_or(a);
+                let prior = hits.len();
                 for b in &parts {
                     let (dx, dy) = ((b.cx() - a.cx()) / unit, (b.cy() - a.cy()) / unit);
                     if a.red != b.red {
@@ -288,7 +300,8 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                             && (28.0..43.0).contains(&(b.h as f32 / unit))
                     } else {
                         (dx + if ten.is_some() { 7. } else { 0. }).abs() < 6.
-                            && (36.0..56.0).contains(&dy)
+                            // 结算亮牌中的 Q 高度接近正常牌，点数到花色的距离更短。
+                            && (41.0..56.0).contains(&dy)
                             && (19.0..32.0).contains(&(b.h as f32 / unit))
                     };
                     if aligned {
@@ -298,11 +311,60 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                         }
                     }
                 }
+                // 左家的花色会被橙色“不出”遮住。只接受紧靠已确认牌角、同一行
+                // 且花色位置确实被按钮覆盖的点数，不能把孤立文字记成牌。
+                if region == 2
+                    && hits.len() == prior
+                    && hits[start..].iter().any(|hit| {
+                        let gap = (left.x as f32 - hit.rect.x as f32 * w).abs() / unit;
+                        (35.0..49.0).contains(&gap)
+                            && (left.y as f32 - hit.rect.y as f32 * h).abs() < 6. * unit
+                    })
+                {
+                    let x = a.cx() as u32;
+                    let y = (a.cy() + 47. * unit) as u32;
+                    if img
+                        .get_pixel_checked(x, y)
+                        .is_some_and(|p| p[0] > 214 && p[1] > 107 && p[1] < 212 && p[2] < 122)
+                    {
+                        emit(&mut hits, rank.to_string(), left, a);
+                    }
+                }
             }
-            if hits.len() > start {
+            if !hand && hits.len() > start {
                 break;
             }
         }
     }
     Ok(hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_red_hollow_star_means_heart() {
+        let mut mark = Ink {
+            x: 0,
+            y: 0,
+            w: 26,
+            h: 25,
+            red: true,
+            density: 0.23,
+            shoulder: 0.4,
+            cells: [
+                [0.1, 0.4, 0.1],
+                [0.3, 0.2, 0.3],
+                [0.2, 0.1, 0.2],
+                [0.2, 0.1, 0.2],
+                [0.2, 0.4, 0.2],
+            ],
+        };
+        assert_eq!(mark.suit(), Some("♥"));
+        mark.red = false;
+        assert_eq!(mark.suit(), None);
+        mark.red = true;
+        mark.cells[2][1] = 0.9;
+        assert_eq!(mark.suit(), None);
+    }
 }

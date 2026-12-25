@@ -1,0 +1,36 @@
+html.snipping,
+.snipping body,
+.snipping #root {
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.snip {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+  background: rgba(0, 0, 0, 0.008);
+  touch-action: none;
+}
+.snip-box {
+  position: absolute;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px #36e0be,
+    0 0 0 200vmax #071d2970;
+}
+.snip-tip {
+  position: absolute;
+  left: calc(50% - 112px);
+  top: 10%;
+  pointer-events: none;
+  color: #fff;
+  background: #102e2bec;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 20px;
+  padding: 7px 13px;
+  white-space: nowrap;
+  box-shadow: 0 5px 20px #0003;
+}

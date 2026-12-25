@@ -97,16 +97,16 @@ export function suggestedLayout(
   title: string | undefined,
   frame: Frame,
 ): Rect[] {
-  if (
-    (title && !title.includes("掼蛋")) ||
-    Math.abs(frame.width / frame.height - 18 / 11) > 0.04
-  )
+  const ratio = frame.width / frame.height;
+  if ((title && !title.includes("掼蛋")) || ratio < 1.59 || ratio > 1.82)
     return layout;
+  // 手动框选常会裁去顶部小程序标题栏，按牌桌底边和宽度还原五区。
+  const scale = ratio > 1.68 ? ratio / (18 / 11) : 1;
   return [
     { x: 0.03, y: 0.384, w: 0.94, h: 0.538 },
     { x: 0.291, y: 0.378, w: 0.419, h: 0.094 },
     { x: 0.13, y: 0.32, w: 0.339, h: 0.094 },
     { x: 0.304, y: 0.167, w: 0.393, h: 0.099 },
     { x: 0.531, y: 0.32, w: 0.345, h: 0.094 },
-  ];
+  ].map((r) => ({ ...r, y: 1 - (1 - r.y) * scale, h: r.h * scale }));
 }

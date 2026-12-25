@@ -40,11 +40,22 @@ try {
     );
     for (const id of ["#mac", "#win", "#version"])
       await page.locator(id).click({ trial: true });
-    for (const name of ["录手牌", "补漏牌", "查余牌"]) {
+    for (const name of ["核手牌", "查余牌", "改记录", "选窗口"]) {
       const button = page.getByRole("button", { name: new RegExp(name) });
       await button.click();
       assert.equal(await button.getAttribute("aria-pressed"), "true");
-      await page.locator("#screen img").evaluate((img) => img.decode());
+      const img = page.locator("#screen img");
+      await img.evaluate((img) => img.decode());
+      assert.equal(
+        await img.getAttribute("src"),
+        await page.locator("#screen").getAttribute("href"),
+      );
+      assert.equal(await img.evaluate((img) => img.naturalWidth), 1120);
+      assert(
+        (await button.locator("span").boundingBox()).y +
+          (await button.locator("span").boundingBox()).height <=
+          (await page.locator("#screen").boundingBox()).y || width > 850,
+      );
     }
     await page.getByText("首次安装说明", { exact: false }).click();
     assert(await page.locator("#install").evaluate((el) => el.open));

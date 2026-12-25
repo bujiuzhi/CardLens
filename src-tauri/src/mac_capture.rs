@@ -1,5 +1,4 @@
-// xcap 的当前桌面列表会漏掉其他空间的微信小程序。补充系统允许共享的独立窗口，
-// 每次抓取都重新验证进程与窗口 ID，绝不降级为整屏截图。
+// 已绑定的窗口在切换桌面后仍按进程与窗口 ID 抓取，不降级为整屏截图。
 use crate::capture::Source;
 use block2::RcBlock;
 use image::RgbaImage;
@@ -42,26 +41,74 @@ fn key(w: &SCWindow) -> Option<String> {
         Some(format!("w-{}-{}", pid, w.windowID()))
     }
 }
-pub fn sources() -> Vec<Source> {
-    with_windows(|list| unsafe {
-        list.windows()
+// 一次读取当前空间的前后顺序。不要为下拉菜单枚举其他桌面或逐窗重复查询窗口列表。
+pub fn sources() -> Option<Vec<Source>> {
+    use objc2_core_foundation::{
+        CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGRect,
+    };
+    use objc2_core_graphics::{
+        CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    };
+    let raw = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    )?;
+    // CoreGraphics 返回的每项都是以 CFString 为键、CF 对象为值的窗口描述字典。
+    let windows =
+        unsafe { CFRetained::cast_unchecked::<CFArray<CFDictionary<CFString, CFType>>>(raw) };
+    Some(
+        windows
             .iter()
             .filter_map(|w| {
-                if w.frame().size.width < 120. || w.frame().size.height < 90. {
+                let field = |key: &str| w.get(&CFString::from_str(key));
+                let number = |key: &str| field(key)?.downcast_ref::<CFNumber>()?.as_i32();
+                let pid = number("kCGWindowOwnerPID")?;
+                if pid <= 0
+                    || pid as u32 == std::process::id()
+                    || number("kCGWindowLayer")? != 0
+                    || number("kCGWindowSharingState")? == 0
+                    || field("kCGWindowAlpha")?
+                        .downcast_ref::<CFNumber>()?
+                        .as_f64()?
+                        <= 0.
+                {
                     return None;
                 }
-                let name = w.title()?.to_string();
-                if name.trim().is_empty() {
+                let bounds = field("kCGWindowBounds")?;
+                let dict = bounds.downcast_ref::<CFDictionary>()?;
+                let mut rect = CGRect::default();
+                if !unsafe { CGRectMakeWithDictionaryRepresentation(Some(dict), &mut rect) }
+                    || rect.size.width < 120.
+                    || rect.size.height < 90.
+                {
                     return None;
                 }
+                let title = field("kCGWindowName")?
+                    .downcast_ref::<CFString>()?
+                    .to_string();
+                let name = title.trim();
+                if name.is_empty() || system_layer(pid) {
+                    return None;
+                }
+                let id = number("kCGWindowNumber")?;
                 Some(Source {
-                    key: key(&w)?,
-                    name,
+                    key: format!("w-{pid}-{id}"),
+                    name: name.into(),
                 })
             })
-            .collect()
-    })
-    .unwrap_or_default()
+            .collect(),
+    )
+}
+
+pub fn system_layer(pid: i32) -> bool {
+    objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|app| app.bundleIdentifier())
+        .is_some_and(|id| {
+            matches!(
+                id.to_string().as_str(),
+                "com.apple.dock" | "com.apple.WindowManager" | "com.apple.systemuiserver"
+            )
+        })
 }
 fn pixels(img: &CGImage) -> Option<RgbaImage> {
     let image = Some(img);
