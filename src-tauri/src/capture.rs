@@ -51,6 +51,12 @@ pub async fn sources() -> Result<Vec<Source>, String> {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    for extra in crate::mac_capture::sources() {
+        if !list.iter().any(|w| w.key == extra.key) {
+            list.push(extra)
+        }
+    }
     list.sort_by_key(|s| !s.name.contains("掼蛋"));
     for (i, m) in Monitor::all().map_err(|_| LOST)?.iter().enumerate() {
         list.push(Source {
@@ -60,15 +66,49 @@ pub async fn sources() -> Result<Vec<Source>, String> {
     }
     Ok(list)
 }
+// 使用同一套 xcap 桌面坐标，避免不同显示器的原点和缩放混用。
+pub fn check_overlap(source: &str, rect: crate::vision::Rect) -> Result<(), String> {
+    let monitor = Monitor::all()
+        .map_err(|_| LOST)?
+        .into_iter()
+        .find(|m| m.id().is_ok_and(|id| format!("m-{id}") == source))
+        .ok_or(LOST)?;
+    let (x, y, w, h) = rect.pixels(
+        monitor.width().map_err(|_| LOST)?,
+        monitor.height().map_err(|_| LOST)?,
+    )?;
+    let l = monitor.x().map_err(|_| LOST)? as i64 + x as i64;
+    let t = monitor.y().map_err(|_| LOST)? as i64 + y as i64;
+    for win in Window::all().map_err(|_| LOST)? {
+        if win.pid().ok() != Some(std::process::id()) || win.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        let a = win.x().map_err(|_| LOST)? as i64;
+        let b = win.y().map_err(|_| LOST)? as i64;
+        if a < l + w as i64
+            && b < t + h as i64
+            && a + win.width().map_err(|_| LOST)? as i64 > l
+            && b + win.height().map_err(|_| LOST)? as i64 > t
+        {
+            return Err("牌镜窗口遮挡选区，请移出后核对继续，或改用窗口捕获".into());
+        }
+    }
+    Ok(())
+}
 pub fn grab(source: &str) -> Result<RgbaImage, String> {
     permission(false)?;
     let frame = if source.starts_with("w-") {
-        Window::all()
+        let visible = Window::all()
             .map_err(|_| LOST)?
             .into_iter()
-            .find(|w| key(w).as_deref() == Some(source) && !w.is_minimized().unwrap_or(true))
-            .ok_or(LOST)?
-            .capture_image()
+            .find(|w| key(w).as_deref() == Some(source) && !w.is_minimized().unwrap_or(true));
+        match visible {
+            Some(window) => window.capture_image().map_err(|_| LOST)?,
+            #[cfg(target_os = "macos")]
+            None => crate::mac_capture::grab(source).ok_or(LOST)?,
+            #[cfg(not(target_os = "macos"))]
+            None => return Err(LOST.into()),
+        }
     } else {
         Monitor::all()
             .map_err(|_| LOST)?
@@ -76,8 +116,8 @@ pub fn grab(source: &str) -> Result<RgbaImage, String> {
             .find(|m| m.id().is_ok_and(|id| format!("m-{id}") == source))
             .ok_or(LOST)?
             .capture_image()
-    }
-    .map_err(|_| LOST)?;
+            .map_err(|_| LOST)?
+    };
     if frame
         .pixels()
         .step_by(17)

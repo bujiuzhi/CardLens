@@ -1,16 +1,36 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-mod capture;
-mod updates;
-mod vision;
+use cardlens::{capture, session, storage, updates, vision, windows};
+use tauri::Manager;
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(session::Table::default())
+        .manage(windows::Keys::default())
+        .setup(|app| {
+            windows::tray(app)?;
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if w.app_handle().tray_by_id("cardlens").is_some() {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             capture::sources,
             capture::snapshot,
             vision::recognize,
             updates::check_update,
-            updates::open_release
+            updates::open_release,
+            session::table_state,
+            session::table_action,
+            storage::profiles,
+            storage::save_profile,
+            storage::load_profile,
+            windows::shortcut,
+            windows::counter
         ])
         .run(tauri::generate_context!())
         .expect("无法启动牌镜");

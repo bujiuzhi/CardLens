@@ -28,20 +28,20 @@ impl Rect {
         Ok((l, t, r - l, b - t))
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Template {
-    label: String,
-    url: String,
+    pub label: String,
+    pub url: String,
 }
 #[derive(Serialize, Debug)]
 pub struct Hit {
-    region: usize,
-    label: String,
+    pub region: usize,
+    pub label: String,
     score: u32,
     rect: Rect,
 }
 
-fn decode(url: &str, max: u32) -> Result<RgbImage, String> {
+pub fn decode(url: &str, max: u32) -> Result<RgbImage, String> {
     let err = "图片无效或尺寸过大";
     let bytes = BASE64_STANDARD
         .decode(url.split_once(',').ok_or(err)?.1)
@@ -154,22 +154,45 @@ pub async fn recognize(
         return Err("请检查区域或模板数量".into());
     }
     let frame = decode(&url, 8192)?;
-    let mut hits = vec![];
+    let patterns = compile(&templates)?;
+    detect(&frame, &regions, &patterns, 0)
+}
+
+pub type Patterns = Vec<(String, RgbImage)>;
+pub fn compile(templates: &[Template]) -> Result<Patterns, String> {
+    if templates.is_empty() || templates.len() > 60 {
+        return Err("请先标注牌角".into());
+    }
+    let mut result = vec![];
     for template in templates {
         let img = decode(&template.url, 160)?;
         if img.width() < 5 || img.height() < 7 {
             return Err("牌角过小".into());
         }
         for scale in [1., 0.9, 1.1] {
-            let pattern = resize(
-                &img,
-                (img.width() as f64 * scale).round() as u32,
-                (img.height() as f64 * scale).round() as u32,
-                FilterType::Triangle,
-            );
-            for (i, area) in regions.iter().enumerate() {
-                search(&frame, i, *area, &pattern, &template.label, &mut hits)?
-            }
+            result.push((
+                template.label.clone(),
+                resize(
+                    &img,
+                    (img.width() as f64 * scale).round() as u32,
+                    (img.height() as f64 * scale).round() as u32,
+                    FilterType::Triangle,
+                ),
+            ));
+        }
+    }
+    Ok(result)
+}
+pub fn detect(
+    frame: &RgbImage,
+    regions: &[Rect],
+    patterns: &Patterns,
+    skip: usize,
+) -> Result<Vec<Hit>, String> {
+    let mut hits = vec![];
+    for (label, pattern) in patterns {
+        for (i, area) in regions.iter().enumerate().skip(skip) {
+            search(frame, i, *area, pattern, label, &mut hits)?
         }
     }
     Ok(suppress(hits))

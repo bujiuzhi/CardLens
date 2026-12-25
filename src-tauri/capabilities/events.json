@@ -1,0 +1,5 @@
+{
+  "identifier":"window-events",
+  "windows":["main","counter"],
+  "permissions":["core:event:allow-listen","core:event:allow-unlisten"]
+}

@@ -15,28 +15,46 @@ import {
 } from "./frame";
 import { Updates } from "./Updates";
 import "./style.css";
+import {
+  Counter,
+  Opening,
+  Running,
+  Settings,
+  useTable,
+  ranks,
+  type Profile,
+} from "./Table";
 
 type Source = { name: string; key: string };
 type Edit = "table" | "corner" | number;
-const ranks = [
-  "大王",
-  "小王",
-  "A",
-  "K",
-  "Q",
-  "J",
-  "10",
-  "9",
-  "8",
-  "7",
-  "6",
-  "5",
-  "4",
-  "3",
-  "2",
-];
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function App() {
+  const table = useTable();
+  const [page, go] = useState(0);
+  const [opening, prepareHand] = useState(false);
+  const [hand, changeHand] = useState(ranks.map(() => 0));
+  const [level, choose] = useState(2);
+  const [namesSaved, setNames] = useState<string[]>([]);
+  const [preset, setPreset] = useState<Profile>();
+  const [profileName, rename] = useState("");
+  const [saved, feedback] = useState("");
+  useEffect(() => {
+    const letter = localStorage.getItem("pause-key");
+    if (letter && isTauri())
+      invoke("shortcut", { letter }).catch((e) => {
+        localStorage.removeItem("pause-key");
+        warn(String(e));
+      });
+  }, []);
+  useEffect(() => {
+    if (!table.game && table.revision > 0) {
+      go(0);
+      prepareHand(false);
+      changeHand(ranks.map(() => 0));
+      show({});
+    }
+  }, [table.game, table.revision]);
+
   const [sources, list] = useState<Source[]>([]),
     [source, bind] = useState<Source>();
   const [frames, setFrames] = useState<Frame[]>([]),
@@ -59,6 +77,15 @@ function App() {
     hits = results[index];
   const editing = edit !== undefined;
   const locked = !!busy || editing;
+  const profile = binding.current
+    ? { ...binding.current, regions, templates, name: profileName.trim() }
+    : undefined;
+  function navigate(i: number) {
+    warn("");
+    table.notify("");
+    go(i);
+    if (i === 0) prepareHand(true);
+  }
   async function run(name: string, fn: () => Promise<void>) {
     if (busy) return;
     stop.current = false;
@@ -74,6 +101,7 @@ function App() {
   }
   function begin(mode: Edit, rect: Rect) {
     warn("");
+    feedback("");
     change(rect);
     setEdit(mode);
   }
@@ -83,6 +111,14 @@ function App() {
     warn("");
   }
   function prepare(images: Frame[], s?: Source) {
+    go(1);
+    setPreset(undefined);
+    feedback("");
+    setNames([]);
+    if (isTauri())
+      invoke<string[]>("profiles")
+        .then(setNames)
+        .catch((e) => warn(String(e)));
     list([]);
     stage({ frames: images, source: s });
     setReuse(false);
@@ -103,7 +139,14 @@ function App() {
         setFrames(items);
         seek(0);
         bind(pending.source);
-        if (!reuse) {
+        changeHand(ranks.map(() => 0));
+        if (preset) {
+          calibrate(preset.regions);
+          save(preset.templates);
+          rename(preset.name);
+          setPreset(undefined);
+        } else if (!reuse) {
+          rename("");
           calibrate(layout);
           save([]);
         }
@@ -131,6 +174,7 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (document.querySelector("dialog[open]") && !sources.length) return;
       if (busy) {
         if (e.key === "Escape") stop.current = true;
         return;
@@ -216,10 +260,20 @@ function App() {
       <header>
         <img src="/mark.svg" width="32" alt="" />
         <strong>牌镜</strong>
-        <span>掼蛋 · 识别验证</span>
+        <nav>
+          {["开始记牌", "游戏配置", "牌局记录", "设置"].map((name, i) => (
+            <button
+              key={i}
+              disabled={locked}
+              aria-pressed={page === i}
+              onClick={() => navigate(i)}
+            >
+              {name}
+            </button>
+          ))}
+        </nav>
         <div className="spacer" />
         <Updates />
-        {frames.length > 0 && actions}
       </header>
       <input
         type="file"
@@ -271,7 +325,32 @@ function App() {
           ))}
         </dialog>
       )}
-      {!frame ? (
+      {table.message && (!table.game || page === 1 || page === 3) && (
+        <div role="alert">{table.message}</div>
+      )}
+      {page === 3 ? (
+        <Settings table={table} />
+      ) : page === 2 && !table.game ? (
+        <section className="empty">
+          <h1>暂无牌局记录</h1>
+          <p>仅保留本局出牌，重置或退出后清空。</p>
+          <button onClick={() => navigate(0)}>开始记牌</button>
+        </section>
+      ) : page !== 1 && table.game ? (
+        <Running table={table} records={page === 2} />
+      ) : page === 0 && (opening || frame) ? (
+        <Opening
+          table={table}
+          source={source?.key}
+          profile={profile}
+          hits={hits}
+          hand={hand}
+          change={changeHand}
+          level={level}
+          choose={choose}
+          setup={() => navigate(1)}
+        />
+      ) : !frame ? (
         <section className="empty">
           <div className="cards" aria-hidden="true">
             <b>
@@ -288,11 +367,24 @@ function App() {
           <h1>选择掼蛋牌桌</h1>
           <p>捕获一个窗口，或按文件名顺序回放连续截图。</p>
           <div className="bar">{actions}</div>
-          <small>{busy || "画面仅在本机内存中处理 · 不写入牌局"}</small>
+          {page === 0 ? (
+            <button onClick={() => prepareHand(true)}>手动开局</button>
+          ) : (
+            <small>{busy || "选择来源后，可套用本机保存的布局与模板"}</small>
+          )}
         </section>
       ) : (
         <div className="workspace">
           <section className="left">
+            {!editing && (
+              <div className="bar source-actions">
+                {actions}
+                <div className="spacer" />
+                <button disabled={locked} onClick={() => navigate(0)}>
+                  {table.game ? "返回本局" : "核对开局 →"}
+                </button>
+              </div>
+            )}
             <div className="bar">
               <strong>
                 {pending ? "框选牌桌" : source ? "窗口预览" : "截图序列"}
@@ -400,7 +492,49 @@ function App() {
                       ? "放大画面后，紧贴点数框选，避开花色和相邻牌。"
                       : "请框住该位置可能出现的所有牌面。"}
                 </p>
-                {edit === "table" && frames.length > 0 && (
+                {edit === "table" && namesSaved.length > 0 && (
+                  <div className="presets">
+                    <h3>套用配置</h3>
+                    {namesSaved.map((name) => (
+                      <button
+                        className="row"
+                        key={name}
+                        aria-pressed={preset?.name === name}
+                        onClick={() =>
+                          run("加载配置", async () => {
+                            const loaded = await invoke<Profile>(
+                              "load_profile",
+                              { name },
+                            );
+                            if (
+                              loaded.size[0] !== frame.width ||
+                              loaded.size[1] !== frame.height
+                            )
+                              throw Error(
+                                "来源尺寸不同，请恢复原窗口大小与缩放后重试",
+                              );
+                            setReuse(false);
+                            setPreset(loaded);
+                            change(loaded.rect);
+                          })
+                        }
+                      >
+                        {name}
+                      </button>
+                    ))}
+                    {preset && (
+                      <button
+                        onClick={() => {
+                          setPreset(undefined);
+                          change(full);
+                        }}
+                      >
+                        取消套用
+                      </button>
+                    )}
+                  </div>
+                )}
+                {edit === "table" && !preset && frames.length > 0 && (
                   <label>
                     <input
                       type="checkbox"
@@ -473,6 +607,30 @@ function App() {
               </>
             ) : (
               <>
+                {table.game &&
+                  (table.game.paused &&
+                  source &&
+                  profile &&
+                  templates.length ? (
+                    <button
+                      className="wide primary"
+                      disabled={locked || table.pending}
+                      onClick={async () => {
+                        if (
+                          await table.send({
+                            kind: "rebind",
+                            source: source.key,
+                            profile,
+                          })
+                        )
+                          navigate(0);
+                      }}
+                    >
+                      应用到暂停的牌局
+                    </button>
+                  ) : (
+                    <p>本局配置保持不变。暂停后可切换到已标注的窗口或屏幕。</p>
+                  ))}
                 <h3>识别区域</h3>
                 {regions.map((r, i) => (
                   <button
@@ -530,6 +688,38 @@ function App() {
                     ? "匹配 " + hits.length + " 张 · 悬停查看匹配分"
                     : "仅匹配已标注的点数与样式"}
                 </small>
+                <form
+                  className="save-profile"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run("保存配置", async () => {
+                      await invoke("save_profile", { profile });
+                      feedback("已保存 " + profileName.trim());
+                      rename("");
+                    });
+                  }}
+                >
+                  <h3>保存游戏配置</h3>
+                  <input
+                    aria-label="配置名称"
+                    maxLength={40}
+                    placeholder="输入新配置名"
+                    value={profileName}
+                    onChange={(e) => {
+                      rename(e.target.value);
+                      feedback("");
+                    }}
+                  />
+                  <button
+                    className="wide"
+                    disabled={locked || !profileName.trim()}
+                  >
+                    另存布局和模板
+                  </button>
+                  <small role="status">
+                    {saved || "仅保存区域与已标注的牌角"}
+                  </small>
+                </form>
               </>
             )}
           </aside>
@@ -538,4 +728,6 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  location.search.includes("counter") ? <Counter /> : <App />,
+);

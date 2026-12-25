@@ -16,5 +16,5 @@ for offset in [0, 46] {
     window.contentView?.addSubview(card)
 }
 window.orderFrontRegardless()
-DispatchQueue.main.asyncAfter(deadline: .now() + 15) { app.terminate(nil) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 30) { app.terminate(nil) }
 app.run()

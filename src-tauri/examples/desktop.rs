@@ -1,10 +1,14 @@
 // 显式运行的桌面验收，窗口隐藏，仅检查掼蛋或测试进程的窗口，不保存图像。
-#[path = "../src/capture.rs"]
-mod capture;
-#[path = "../src/updates.rs"]
-mod updates;
-#[path = "../src/vision.rs"]
-mod vision;
+use cardlens::{capture, session, storage, updates, vision, windows};
+#[tauri::command]
+fn overlay_seen(state: tauri::State<Seen>, value: Option<usize>) -> usize {
+    if let Some(n) = value {
+        state.0.store(n, std::sync::atomic::Ordering::Relaxed)
+    }
+    state.0.load(std::sync::atomic::Ordering::Relaxed)
+}
+#[derive(Default)]
+struct Seen(std::sync::atomic::AtomicUsize);
 
 #[tauri::command]
 fn finish(app: tauri::AppHandle, step: u8) {
@@ -13,17 +17,32 @@ fn finish(app: tauri::AppHandle, step: u8) {
 }
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(Seen::default()).manage(session::Table::default()).manage(windows::Keys::default())
         .invoke_handler(tauri::generate_handler![
             capture::sources,
             capture::snapshot,
             vision::recognize,
             updates::check_update,
             updates::open_release,
+            session::table_state, session::table_action,windows::counter,windows::shortcut,overlay_seen,
+            storage::profiles, storage::save_profile, storage::load_profile,
             finish
         ])
         .on_page_load(|webview, event| {
             if event.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
+            }
+            if webview.label()=="main" && std::env::var_os("CARDLENS_REOPEN").is_some(){
+                webview.eval(include_str!("../../tools/reopen.js")).unwrap();
+                return
+            }
+            if webview.label()=="counter"{
+                webview.eval(r#"setInterval(()=>{
+ const b=document.querySelector('.float-head strong');
+ if(b)window.__TAURI_INTERNALS__.invoke('overlay_seen',{value:Number(b.textContent.match(/[0-9]+/)[0])})
+ },150)"#).unwrap();
+                return
             }
             if std::env::var_os("CARDLENS_TEST_UPDATE").is_some() {
                 webview
@@ -35,6 +54,7 @@ fn main() {
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
             {
+                assert!(std::env::var_os("CARDLENS_ACCEPT_ROOT").is_some());
                 webview.eval(format!("window.fixturePid={pid}")).unwrap();
             }
             webview
@@ -43,6 +63,10 @@ fn main() {
         })
         .setup(|app| {
             use tauri::Manager;
+            if let Some(path)=std::env::var_os("CARDLENS_ACCEPT_ROOT"){
+                windows::tray(app)?;
+                app.manage(storage::ProfileRoot(path.into()));
+            }
             app.get_webview_window("main").unwrap().hide()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {

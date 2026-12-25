@@ -72,6 +72,92 @@
       });
       if (matches.length !== 2 || matches.some((m) => m.label !== "A"))
         throw Error();
+      // 独立窗口里的相邻两张 A 属于左家，重复帧只能扣一次。
+      step = 6;
+      const profile = {
+        name: "原生验收",
+        rect: { x: 0, y: 0, w: 1, h: 1 },
+        size,
+        regions: Array.from({ length: 5 }, (_, i) =>
+          i === 2
+            ? { x: 0.25, y: 0.3, w: 0.5, h: 0.4 }
+            : { x: 0, y: 0, w: 0.1, h: 0.1 },
+        ),
+        templates: [{ label: "A", url: part.toDataURL() }],
+      };
+      await invoke("save_profile", { profile });
+      const hand = [0, 0, 0, 3, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0];
+      const action = async (a) =>
+        invoke("table_action", {
+          revision: (await invoke("table_state")).revision,
+          action: a,
+        });
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const seen = async (n) => {
+        for (let i = 0; i < 60; i++) {
+          if ((await invoke("overlay_seen", { value: null })) === n) return;
+          await sleep(120);
+        }
+        throw Error("overlay");
+      };
+      await action({
+        kind: "start",
+        source: target.key,
+        profile,
+        level: 2,
+        hand,
+      });
+      await invoke("counter", { op: "open", value: null });
+      step = 7;
+      await seen(79);
+      for (const [op, value] of [
+        ["pin", 0],
+        ["pin", 1],
+        ["opacity", 80],
+        ["lock", 1],
+        ["lock", 0],
+        ["size", 1],
+        ["size", 2],
+        ["size", 0],
+        ["pass", 1],
+        ["pass", 0],
+      ])
+        await invoke("counter", { op, value });
+      await sleep(500);
+      const paused = await action({ kind: "pause" });
+      if (
+        paused.game.entries.length !== 1 ||
+        paused.game.left[1] !== 25 ||
+        !paused.game.paused
+      )
+        throw Error();
+      step = 8;
+      const cards = hand.map((_, i) => (i === 3 ? 1 : 0));
+      await action({ kind: "edit", id: 1, play: { seat: 1, cards } });
+      await seen(80);
+      await action({ kind: "undo" });
+      await seen(79);
+      await action({ kind: "resume" });
+      await sleep(750);
+      if ((await invoke("table_state")).game.entries.length !== 1)
+        throw Error();
+      step=10;
+      await action({kind:"pause"});
+      await action({kind:"rebind",source:"w-missing",profile});
+      await action({kind:"resume"});
+      for(let i=0;i<35;i++){
+        if((await invoke("table_state")).game.paused)break;
+        await sleep(100);
+      }
+      const lost=(await invoke("table_state")).game;
+      if(!lost.paused||!lost.warning.includes('捕获')||lost.entries.length!==1)throw Error();
+      await action({kind:"rebind",source:target.key,profile});
+      await action({kind:"resume"});
+      await sleep(800);
+      const restored=(await invoke("table_state")).game;
+      if(restored.paused||restored.entries.length!==1)throw Error();
+      if ((await action({ kind: "reset" })).game !== null) throw Error();
+      await invoke("counter", { op: "reset", value: null });
     }
     step = 5;
   } finally {

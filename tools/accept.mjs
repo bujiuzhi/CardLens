@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
 const server = await createServer({
+  optimizeDeps: { include: ["@tauri-apps/api/core", "@tauri-apps/api/event"] },
   server: { host: "127.0.0.1", port: 0, strictPort: false },
 });
 await server.listen();
@@ -37,9 +38,22 @@ try {
     opened++;
   });
   await page.addInitScript(() => {
+    const actions = [];
+    let table = { revision: 0, game: null };
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
-      invoke: (cmd, args) => {
+      transformCallback: () => 1,
+      invoke: async (cmd, args) => {
+        if (cmd === "table_state") return table;
+        if (cmd === "profiles") return [];
+        if (cmd === "plugin:event|listen" || cmd === "counter") return;
+        if (cmd === "table_action") {
+          table = await window.matchPixels({
+            actions: [...actions, args.action],
+          });
+          actions.push(args.action);
+          return table;
+        }
         if (cmd === "check_update") return window.checkUpdate();
         if (cmd === "open_release") return window.openRelease();
         if (cmd === "recognize") return window.matchPixels(args);
@@ -164,6 +178,108 @@ try {
   await btn("有新版本").click();
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await page.screenshot({ path: "artifacts/版本更新模拟.png" });
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await btn("核对开局 →").click();
+  await btn("带入手牌识别").click();
+  await page.getByText("本家手牌　1 / 27").waitFor();
+  for (const rank of [
+    "A",
+    "K",
+    "Q",
+    "J",
+    "10",
+    "9",
+    "8",
+    "7",
+    "6",
+    "5",
+    "4",
+    "3",
+    "2",
+  ]) {
+    for (let n = 0; n < 2; n++) await btn("添加" + rank).click();
+  }
+  await page.screenshot({ path: "/tmp/cardlens-opening.png" });
+  await btn("确认并手动记牌").click();
+  const total = async (n) => page.getByText("其余三家 " + n + " 张").waitFor();
+  await total(81);
+  await btn("补录").click();
+  await btn("本家").click();
+  await btn("添加A").click();
+  await btn("确认入账").click();
+  await total(81);
+  await btn("补录").click();
+  await btn("添加K").click();
+  await btn("添加K").click();
+  await btn("确认入账").click();
+  await total(79);
+  await page.locator(".history-line").first().click();
+  await btn("减少K").click();
+  await btn("确认入账").click();
+  await total(80);
+  await btn("撤销").click();
+  await total(79);
+  await page.screenshot({ path: "/tmp/cardlens-playing.png" });
+  // 用当前 Rust 快照校验悬浮窗布局，跨窗口实时同步另由原生测试覆盖。
+  const state = await page.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("table_state"),
+  );
+  const overlay = await browser.newPage({
+    viewport: { width: 642, height: 140 },
+  });
+  await overlay.addInitScript((snapshot) => {
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async (cmd) => (cmd === "table_state" ? snapshot : undefined),
+    };
+  }, state);
+  await overlay.goto(server.resolvedUrls.local[0] + "?counter");
+  await overlay.getByText("其余三家 79 张").waitFor();
+  assert.equal(await overlay.locator(".balance div").count(), 15);
+  await overlay.screenshot({ path: "/tmp/cardlens-counter.png" });
+  await overlay.getByText("更多").click();
+  await overlay.getByText("竖排").click();
+  await overlay.setViewportSize({ width: 248, height: 464 });
+  await overlay.screenshot({ path: "/tmp/cardlens-vertical.png" });
+  assert(
+    await overlay.evaluate(() => {
+      const panel = document.querySelector(".floating");
+      return (
+        panel.scrollWidth <= innerWidth && panel.scrollHeight <= innerHeight
+      );
+    }),
+  );
+  await overlay.close();
+  await btn("暂停").click();
+  await btn("核对后继续").click();
+  await btn("牌局记录").click();
+  assert.equal(await page.locator(".history-line").count(), 2);
+  await btn("设置").click();
+  await btn("解除穿透").waitFor();
+  await btn("开始记牌").click();
+  for (const width of [681, 680, 460, 900]) {
+    await page.setViewportSize({ width, height: 480 });
+    assert(
+      await page.evaluate(
+        () =>
+          document.body.scrollWidth <= innerWidth &&
+          document.querySelector(".desk").scrollWidth <=
+            document.querySelector(".desk").clientWidth,
+      ),
+    );
+  }
+  await btn("重置").click();
+  await btn("取消").click();
+  await total(79);
+  await btn("重置").click();
+  await btn("确认重置").click();
+  await page.getByText("本家手牌　0 / 27").waitFor();
+  console.log(
+    "开局、三家余牌、补录、修正、撤销、暂停、记录、设置、重置与跨断点通过",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "模拟序列通过：2、0、1、3 张 A，校准取消、微调、确认、标注、回放、逐帧和窄窗通过",
