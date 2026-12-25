@@ -91,3 +91,22 @@ export const recognize = (
   regions: Rect[],
   templates: Template[],
 ) => invoke<Hit[]>("recognize", { url, regions, templates });
+
+// 微信经典场手牌会纵向叠放。这里仅提供可编辑的相对范围，不含牌面素材。
+export function suggestedLayout(
+  title: string | undefined,
+  frame: Frame,
+): Rect[] {
+  if (
+    !title?.includes("掼蛋") ||
+    Math.abs(frame.width / frame.height - 18 / 11) > 0.04
+  )
+    return layout;
+  return [
+    { x: 0.03, y: 0.384, w: 0.94, h: 0.538 },
+    { x: 0.291, y: 0.378, w: 0.419, h: 0.094 },
+    { x: 0.13, y: 0.32, w: 0.339, h: 0.094 },
+    { x: 0.304, y: 0.167, w: 0.393, h: 0.099 },
+    { x: 0.531, y: 0.32, w: 0.345, h: 0.094 },
+  ];
+}

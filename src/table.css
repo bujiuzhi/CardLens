@@ -873,3 +873,62 @@ dialog input[type="search"] {
     min-width: 110px;
   }
 }
+
+.storage {
+  overflow-wrap: anywhere;
+}
+.storage-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 14px;
+  margin-top: 8px;
+}
+.storage-row > div:first-child {
+  flex: 1 1 165px;
+  min-width: 0;
+}
+.storage small {
+  display: block;
+  margin-top: 4px;
+}
+.storage .bar {
+  flex-wrap: wrap;
+}
+.manager {
+  width: min(540px, 92%);
+}
+.manager > .section-head {
+  margin-bottom: 14px;
+}
+.manager > .bar, .manager form .bar {
+  margin-top: 18px;
+}
+.manager form .bar {
+  justify-content: flex-end;
+}
+.manager input {
+  background: var(--bg);
+  color: inherit;
+  border: none;
+  width: 100%;
+  font: inherit;
+  padding: 10px;
+  border-radius: 8px;
+}
+.manager .erase {
+  color: white;
+  background: #b32e44;
+}
+.save-profile .section-head {
+  margin-bottom: 8px;
+}
+.source-hub .section-head {
+  margin-top: 24px;
+}
+.source-hub .section-head h3 {
+  margin: 0;
+}

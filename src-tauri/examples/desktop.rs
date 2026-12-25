@@ -26,6 +26,7 @@ fn main() {
             updates::check_update,
             updates::open_release,
             session::table_state, session::table_action,windows::counter,windows::shortcut,overlay_seen,
+            storage::storage_info, storage::change_profile, storage::open_data,
             storage::profiles, storage::save_profile, storage::load_profile,
             finish
         ])
@@ -33,7 +34,15 @@ fn main() {
             if event.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
             }
+            if webview.label()=="main" && std::env::var_os("CARDLENS_STORAGE_TEST").is_some(){
+                assert!(std::env::var_os("CARDLENS_ACCEPT_ROOT").is_some());
+                webview.eval(include_str!("../../tools/storage-qa.js")).unwrap();
+                return
+            }
             if webview.label()=="main" && std::env::var_os("CARDLENS_REOPEN").is_some(){
+                if let Some(pid)=std::env::var("CARDLENS_FIXTURE_PID").ok().and_then(|v|v.parse::<u32>().ok()){
+                    webview.eval(format!("window.fixturePid={pid}")).unwrap();
+                }
                 webview.eval(include_str!("../../tools/reopen.js")).unwrap();
                 return
             }

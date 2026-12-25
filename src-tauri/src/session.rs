@@ -37,6 +37,17 @@ impl Drop for UpdateLease<'_> {
     }
 }
 impl Table {
+    // 管理操作与开始牌局、升级互斥，暂停中的识别也保留原配置。
+    pub(crate) fn while_idle(
+        &self,
+        change: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let state = self.0.lock().map_err(|_| "无法读取牌局状态")?;
+        if state.game.is_some() || state.update.is_some() {
+            return Err("请在牌局或更新结束后管理配置".into());
+        }
+        change()
+    }
     pub fn installing(&self) -> bool {
         matches!(self.0.lock().unwrap().update, Some(UpdatePhase::Install))
     }
@@ -357,6 +368,7 @@ mod update_tests {
             profile: None,
         };
         let lease = table.begin_update().unwrap();
+        assert!(table.while_idle(|| Ok(())).is_err());
         assert!(table.begin_update().is_err());
         assert!(table.0.lock().unwrap().dispatch(start()).is_err());
         assert!(!table.installing());
@@ -365,10 +377,13 @@ mod update_tests {
         drop(lease);
         assert!(!table.installing());
         table.0.lock().unwrap().dispatch(start()).unwrap();
+        assert!(table.while_idle(|| Ok(())).is_err());
         assert!(table.begin_update().is_err());
         table.0.lock().unwrap().dispatch(Action::Pause).unwrap();
+        assert!(table.while_idle(|| Ok(())).is_err());
         assert!(table.begin_update().is_err());
         table.0.lock().unwrap().dispatch(Action::Reset).unwrap();
+        assert!(table.while_idle(|| Ok(())).is_ok());
         assert!(table.begin_update().is_ok());
     }
 }

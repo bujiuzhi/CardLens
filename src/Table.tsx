@@ -1077,7 +1077,13 @@ export function Counter() {
     <div className="floating">等待确认开局</div>
   );
 }
-export function Settings({ table }: { table: Table }) {
+export function Settings({
+  table,
+  children,
+}: {
+  table: Table;
+  children: ReactNode;
+}) {
   const [key, setKey] = useState(localStorage.getItem("pause-key") || "");
   return (
     <section className="desk">
@@ -1112,7 +1118,8 @@ export function Settings({ table }: { table: Table }) {
             </button>
           ))}
         </div>
-        <h3>本机数据与退出</h3>
+        {children}
+        <h3>退出</h3>
         <p>
           当前牌局只在内存中保留。关闭主窗后可从托盘返回或暂停采集，退出将结束本局。
         </p>

@@ -25,6 +25,55 @@
       (await invoke("table_state")).game !== null
     )
       throw Error();
+    // 用窗口列表的真实入口重连模拟牌桌。该样本只有出牌，不能带成手牌。
+    if (window.fixturePid) {
+      step = 11;
+      const wait = async (fn) => {
+        for (let i = 0; i < 100; i++) {
+          if (fn()) return;
+          await new Promise((r) => setTimeout(r, 40));
+        }
+        throw Error();
+      };
+      const byText = (text) =>
+        [...document.querySelectorAll("button")].find(
+          (b) => b.textContent.trim() === text,
+        );
+      const quick = "用配置识别 · " + names[0];
+      await wait(() => byText(quick) && !byText(quick).disabled);
+      byText(quick).click();
+      step = 12;
+      await wait(
+        () => byText("CardLens Sample") && !byText("CardLens Sample").disabled,
+      );
+      byText("CardLens Sample").click();
+      step = 13;
+      await wait(() => document.querySelectorAll(".hit").length === 2);
+      if (
+        [...document.querySelectorAll(".hit")]
+          .map((el) => el.textContent)
+          .join(" ") !== "♥A ♦A"
+      )
+        throw Error();
+      step = 14;
+      await wait(() => byText("重新框选") && !byText("重新框选").disabled);
+      byText("重新框选").click();
+      await wait(
+        () => document.querySelector(".selector") && !byText("取消").disabled,
+      );
+      byText("取消").click();
+      await wait(() => document.querySelectorAll(".hit").length === 2);
+      step = 15;
+      byText("核对开局 →").click();
+      await wait(() => byText("对照原图"));
+      byText("对照原图").click();
+      await wait(() => document.querySelector(".hand-proof[open]"));
+      if (
+        document.querySelector(".hand-proof rect") ||
+        (await invoke("table_state")).game !== null
+      )
+        throw Error();
+    }
     step = 5;
   } finally {
     await invoke("finish", { step });

@@ -39,6 +39,15 @@ try {
   });
   await page.addInitScript(() => {
     const actions = [];
+    // 界面测试使用模拟配置，实际文件的读写与保护由原生验收覆盖。
+    const item = {
+      id: 1,
+      name: "经典场 · 测试",
+      removed: false,
+      count: 82,
+      bytes: 385120,
+      problem: false,
+    };
     let table = { revision: 0, game: null };
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
@@ -46,6 +55,15 @@ try {
       invoke: async (cmd, args) => {
         if (cmd === "table_state") return table;
         if (cmd === "profiles") return [];
+        if (cmd === "storage_info")
+          return { database: 20480, backups: 16384, items: [item], pending: 0 };
+        if (cmd === "change_profile") {
+          if (args.action.rename) item.name = args.action.rename;
+          else if (args.action === "trash") item.removed = true;
+          else if (args.action === "restore") item.removed = false;
+          else throw Error("不应永久删除");
+          return;
+        }
         if (cmd === "plugin:event|listen" || cmd === "counter") return;
         if (cmd === "table_action") {
           table = await window.matchPixels({
@@ -175,6 +193,7 @@ try {
   await move(123, 286);
   await page.mouse.up();
   await btn("确认").click();
+  await page.locator(".hit").nth(1).waitFor();
   await btn("测试识别").click();
   await page.locator(".hit").nth(1).waitFor();
   assert.equal(await page.locator(".hit").count(), 2);
@@ -209,15 +228,17 @@ try {
     mimeType: "image/png",
     buffer: Buffer.from(sequence[2], "base64"),
   });
-  await page.getByRole("checkbox").check();
+  assert(await btn("确认").isDisabled());
+  await page.getByLabel(/沿用区域与模板/).check();
   await btn("确认").click();
+  await page.locator(".hit").waitFor();
   await btn("测试识别").click();
   await page.locator(".hit").waitFor();
   assert.equal(await page.locator(".hit").count(), 1);
   await page.setViewportSize({ width: 480, height: 560 });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 460, height: 480 });
-  await page.emulateMedia({ colorScheme: "dark" });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await btn("有新版本").click();
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await checkButtons(page);
@@ -226,7 +247,13 @@ try {
   await page.setViewportSize({ width: 900, height: 600 });
   await page.emulateMedia({ colorScheme: "light" });
   await btn("核对开局 →").click();
-  await btn("带入手牌识别").click();
+  await btn("对照原图").click();
+  const preview = page.getByRole("dialog", { name: "对照手牌原图" });
+  await preview.getByText("本家手牌 · 匹配 1 张").waitFor();
+  assert.equal(await preview.locator("rect").count(), 1);
+  await preview.getByRole("button", { name: "标记" }).click();
+  assert.equal(await preview.locator("rect").count(), 0);
+  await page.keyboard.press("Escape");
   await page.getByText("本家手牌　1 / 27").waitFor();
   await page.locator(".hand-review").getByText("♦A", { exact: true }).waitFor();
   await btn("添加♠A").click();
@@ -237,6 +264,36 @@ try {
   await btn("减少♥K").click();
   await btn("退出减牌").click();
   await btn("设置").click();
+  await btn("管理配置").waitFor();
+  await page.getByText(/1 套配置 · 82 个模板/).waitFor();
+  await page.screenshot({ path: "artifacts/本机存储.png" });
+  await btn("管理配置").click();
+  await btn("重命名").click();
+  await page.getByLabel("新配置名").fill("手动测试 · 备用配置");
+  await btn("保存名称").click();
+  await page.getByText("手动测试 · 备用配置", { exact: true }).waitFor();
+  await btn("移入回收站").click();
+  await page.keyboard.press("Escape");
+  await btn("移入回收站").click();
+  await btn("确认移入").click();
+  await btn("回收站 · 1").click();
+  await btn("永久删除").click();
+  await btn("取消").click();
+  await btn("恢复").click();
+  await btn("已保存 · 1").click();
+  await page.setViewportSize({ width: 460, height: 480 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  assert(
+    await page
+      .locator(".manager")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  await page.screenshot({ path: "artifacts/配置管理窄屏.png" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.screenshot({ path: "artifacts/配置管理.png" });
+  await page.keyboard.press("Escape");
+  await btn("管理配置").waitFor();
   await btn("开局").click();
   await page.getByText("本家手牌　1 / 27").waitFor();
   await btn("清空").click();
@@ -392,6 +449,11 @@ try {
   assert.equal(await page.locator(".history-line").count(), 2);
   await btn("设置").click();
   await btn("解除穿透").waitFor();
+  await btn("管理配置").click();
+  await btn("移入回收站").waitFor();
+  assert(await btn("移入回收站").isDisabled());
+  assert(await btn("重命名").isDisabled());
+  await page.keyboard.press("Escape");
   await btn("本局").click();
   for (const width of [681, 680, 460, 900]) {
     await page.setViewportSize({ width, height: 480 });
@@ -416,6 +478,45 @@ try {
   console.log(
     "开局、三家余牌、补录、修正、撤销、暂停、记录、设置、重置与跨断点通过",
   );
+  // 从无配置的开局页选择窗口。手牌先手动录入一张，再识别不能直接覆盖。
+  await page.reload();
+  await page.locator(".setup-panel").waitFor();
+  await page.evaluate((image) => {
+    const host = window.__TAURI_INTERNALS__;
+    const invoke = host.invoke;
+    host.invoke = (cmd, args) => {
+      if (cmd === "sources")
+        return Promise.resolve([{ key: "w-fixture", name: "模拟掼蛋窗口" }]);
+      if (cmd === "snapshot")
+        return Promise.resolve("data:image/png;base64," + image);
+      return invoke(cmd, args);
+    };
+  }, sequence[0]);
+  await btn("添加♣K").click();
+  await btn("选择窗口或屏幕").click();
+  await btn("刷新列表").click();
+  await page.getByLabel("搜索来源").fill("模拟");
+  await btn("模拟掼蛋窗口").click();
+  await btn("＋ 标注牌角").click();
+  const target = await page.locator(".selector").boundingBox();
+  await page.mouse.click(
+    target.x + (target.width * 111) / 600,
+    target.y + (target.height * 277) / 360,
+  );
+  await page.locator(".sample").waitFor();
+  await btn("确认并继续标注").click();
+  await page.getByText(/已添加 A/).waitFor();
+  await btn("取消").click();
+  await page.locator(".hit").nth(1).waitFor();
+  await btn("核对开局 →").click();
+  await page.getByText("本家手牌　1 / 27").waitFor();
+  await btn("替换为识别结果 · 2 张").click();
+  await page.keyboard.press("Escape");
+  await page.locator(".hand-review").getByText("♣K", { exact: true }).waitFor();
+  await btn("替换为识别结果 · 2 张").click();
+  await btn("确认替换").click();
+  await page.getByText("本家手牌　2 / 27").waitFor();
+  console.log("首次连接、单击取框、连续标注、自动识别、原图对照及草稿保护通过");
   assert.deepEqual(errors, []);
   console.log(
     "模拟序列通过：2、0、1、3 张 A，校准取消、微调、确认、标注、回放、逐帧和窄窗通过",

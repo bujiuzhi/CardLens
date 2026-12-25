@@ -1,3 +1,4 @@
+import { cornerAt } from "./corner";
 import { useRef, type PointerEvent } from "react";
 export type Rect = { x: number; y: number; w: number; h: number };
 export const full: Rect = { x: 0, y: 0, w: 1, h: 1 };
@@ -11,12 +12,13 @@ export function style(r: Rect) {
 }
 const clamp = (n: number, max = 1) => Math.min(max, Math.max(0, n));
 type Props = {
+  snap?: (candidate?: Rect) => void;
   rect: Rect;
   change: (r: Rect) => void;
   width: number;
   height: number;
 };
-export function Selection({ rect, change, width, height }: Props) {
+export function Selection({ rect, change, width, height, snap }: Props) {
   const drag = useRef<{ r: Rect; mode: string; x: number; y: number } | null>(
     null,
   );
@@ -82,10 +84,24 @@ export function Selection({ rect, change, width, height }: Props) {
           r: rect,
         };
       }}
+      onPointerUp={(e) => {
+        const d = drag.current;
+        if (!snap || !d || d.mode !== "draw") return;
+        const p = point(e);
+        if (Math.abs(p.x - d.x) * width > 3 || Math.abs(p.y - d.y) * height > 3)
+          return;
+        const img = e.currentTarget.parentElement?.querySelector("img");
+        const candidate = img && cornerAt(img, p.x, p.y);
+        snap(candidate ?? undefined);
+      }}
       onPointerMove={move}
       onLostPointerCapture={() => (drag.current = null)}
     >
-      <div className="box" data-mode="move" style={style(rect)}>
+      <div
+        className={rect.w === 1 && rect.h === 1 ? "box full-box" : "box"}
+        data-mode="move"
+        style={style(rect)}
+      >
         {["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((m) => (
           <i
             key={m}

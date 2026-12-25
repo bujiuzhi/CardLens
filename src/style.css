@@ -438,3 +438,67 @@ aside {
   accent-color: var(--green);
   margin-top: 14px;
 }
+
+.range-tools,
+.profile-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.profile-choices {
+  max-height: 110px;
+  overflow: auto;
+}
+.profile-choices button,
+.flow-note,
+.discard {
+  overflow-wrap: anywhere;
+}
+.flow-note,
+.discard {
+  display: block;
+  padding: 9px;
+  margin-bottom: 10px;
+  background: var(--tint);
+  color: var(--accent-ink);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.discard {
+  background: #fff1dd;
+  color: #893208;
+}
+.hit {
+  pointer-events: none;
+}
+.source-actions .review-action {
+  color: var(--accent-ink);
+  background: var(--selected);
+}
+.hand-proof {
+  width: min(940px, 94%);
+  padding: 16px;
+}
+.hand-proof h3 {
+  margin: 0;
+}
+.hand-proof .section-head {
+  margin-bottom: 12px;
+}
+.proof-image {
+  overflow: auto;
+  max-height: 46vh;
+  background: #142722;
+  border-radius: 8px;
+}
+.proof-image svg {
+  display: block;
+}
+.hand-proof p {
+  word-spacing: 5px;
+  overflow-wrap: anywhere;
+}
+.full-box {
+  cursor: crosshair;
+}

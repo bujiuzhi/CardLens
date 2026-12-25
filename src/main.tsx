@@ -5,6 +5,7 @@ import { Selection, full, style, type Rect } from "./Selection";
 import {
   crop,
   layout,
+  suggestedLayout,
   names,
   read,
   recognize,
@@ -13,6 +14,8 @@ import {
   type Hit,
   type Template,
 } from "./frame";
+import { Storage } from "./Storage";
+import { HandPreview } from "./HandPreview";
 import { Updates } from "./Updates";
 import "./style.css";
 import {
@@ -37,6 +40,9 @@ function App() {
   const [quick, setQuick] = useState("");
   const [appliedHits, markApplied] = useState<Hit[]>();
   const [activeName, setActiveName] = useState("");
+  const [notice, hint] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [discard, allowDiscard] = useState(false);
   const [sourceSearch, filter] = useState("");
   const [returnTo, setReturnTo] = useState(0);
   useEffect(() => {
@@ -90,7 +96,11 @@ function App() {
     stop = useRef(false);
   const binding = useRef<{ rect: Rect; size: number[] } | undefined>(undefined);
   const [reuse, setReuse] = useState(false);
-  const [pending, stage] = useState<{ frames: Frame[]; source?: Source }>();
+  const [pending, stage] = useState<{
+    frames: Frame[];
+    source?: Source;
+    retry?: Profile;
+  }>();
   const frame = pending?.frames[0] ?? frames[index],
     hits = results[index];
   const editing = edit !== undefined;
@@ -116,58 +126,121 @@ function App() {
       work("");
     }
   }
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.scrollTo(0, 0);
+  }, [edit]);
   function begin(mode: Edit, rect: Rect) {
     warn("");
     feedback("");
     change(rect);
+    if (mode === "corner") pickSuit("");
     setEdit(mode);
   }
   function cancel(applied = false) {
     if (pending && !applied) go(returnTo);
     stage(undefined);
+    setPreset(undefined);
+    hint("");
     setEdit(undefined);
     warn("");
   }
-  function prepare(images: Frame[], s?: Source) {
+  function fits(config: { size: number[] }, picture: Frame) {
+    return (
+      config.size[0] === picture.width && config.size[1] === picture.height
+    );
+  }
+  function prepare(
+    images: Frame[],
+    s?: Source,
+    choice?: Profile,
+    note = "",
+    retry?: Profile,
+  ) {
     setReturnTo(page);
     go(1);
-    setPreset(undefined);
-    feedback("");
-
+    setPreset(choice);
     list([]);
-    stage({ frames: images, source: s });
+    stage({ frames: images, source: s, retry });
     setReuse(false);
-    begin("table", full);
+    allowDiscard(false);
+    hint(note);
+    begin("table", choice?.rect ?? full);
     magnify(1);
   }
-  function confirm() {
-    if (edit === undefined) return;
+  // 识别成功后才切换当前草稿。只向空手牌带入结果，已有手牌须在开局页确认替换。
+  function review(found?: Hit[]) {
+    if (
+      !table.game &&
+      found &&
+      !hand.some(Boolean) &&
+      found.some((h) => h.region === 0)
+    ) {
+      changeHand(handFrom(found));
+      markApplied(found);
+    }
+    navigate(0);
+  }
+  async function applyFrames(
+    images: Frame[],
+    target: Source | undefined,
+    area: Rect,
+    config?: Profile,
+    keep = false,
+  ) {
+    const first = images[0];
+    const items: Frame[] = [];
+    for (const f of images)
+      items.push(area.w === 1 && area.h === 1 ? f : await crop(f, area));
+    const zones =
+      config?.regions ??
+      (keep ? regions : suggestedLayout(target?.name, items[0]));
+    const samples = config?.templates ?? (keep ? templates : []);
+    const found = samples.length
+      ? await recognize(items[0].url, zones, samples)
+      : undefined;
+    const base = config ?? (keep ? binding.current : undefined);
+    const modified =
+      !!base &&
+      (!fits(base, first) ||
+        (["x", "y", "w", "h"] as const).some((k) => base.rect[k] !== area[k]));
+    binding.current = { rect: area, size: [first.width, first.height] };
+    setFrames(items);
+    seek(0);
+    bind(target);
+    calibrate(zones);
+    save(samples);
+    setActiveName(modified ? "" : (config?.name ?? (keep ? activeName : "")));
+    setDirty(modified || (keep && dirty));
+    if (!keep) rename("");
+    feedback("");
+    if (!keep) setManual(false);
+    magnify(1);
+    show(found ? { 0: found } : {});
+    go(1);
+    return found;
+  }
+  async function refreshResult(zones: Rect[], samples: Template[]) {
+    const found = samples.length
+      ? await recognize(frame.url, zones, samples)
+      : undefined;
+    calibrate(zones);
+    save(samples);
+    setActiveName("");
+    setDirty(true);
+    feedback("");
+    show(found ? { [index]: found } : {});
+  }
+  const replacing = dirty && edit === "table" && !reuse;
+  function confirm(again = false) {
+    if (edit === undefined || (replacing && !discard)) return;
     run("正在应用", async () => {
       const w = Math.round(frame.width * draft.w),
         h = Math.round(frame.height * draft.h);
       if (w < 5 || h < 7) throw Error("选区过小，请重新框选");
       if (edit === "table" && pending) {
         if (w < 120 || h < 90) throw Error("请框选完整牌桌");
-        const items = [];
-        for (const f of pending.frames) items.push(await crop(f, draft));
-        binding.current = { rect: draft, size: [frame.width, frame.height] };
-        setFrames(items);
-        seek(0);
-        bind(pending.source);
-        // 校准和重新选来源不清除开局草稿。需要替换时由用户确认。
-        setActiveName(preset?.name ?? (reuse ? activeName : ""));
-        setManual(false);
-        setReturnTo(1);
-        if (preset) {
-          calibrate(preset.regions);
-          save(preset.templates);
-          rename("");
-          setPreset(undefined);
-        } else if (!reuse) {
-          rename("");
-          calibrate(layout);
-          save([]);
-        }
+        await applyFrames(pending.frames, pending.source, draft, preset, reuse);
       } else if (edit === "corner") {
         const corner = await crop(frame, draft);
         if (
@@ -177,17 +250,28 @@ function App() {
           corner.height < 7
         )
           throw Error("请截取完整牌角，宽 5–160、高 7–160 像素");
+        const sample = { label, url: corner.url, scope };
+        if (templates.some((t) => t.url === sample.url && t.scope === scope))
+          throw Error("这个牌角已经标注，请换一张牌或先移除旧标注");
         await recognize(
           corner.url,
           names.map(() => full),
-          [{ url: corner.url, label }],
+          [sample],
         );
-        save([...templates, { label, url: corner.url, scope }]);
+        await refreshResult(regions, [...templates, sample]);
+        if (again && templates.length < 119) {
+          change({ x: 0, y: 0, w: 0, h: 0 });
+          pickSuit("");
+          panel.current?.scrollTo(0, 0);
+          hint("已添加 " + label + "，请框选下一个牌角");
+          return;
+        }
       } else if (typeof edit === "number") {
-        calibrate(regions.map((r, i) => (i === edit ? draft : r)));
+        await refreshResult(
+          regions.map((r, i) => (i === edit ? draft : r)),
+          templates,
+        );
       }
-      show({});
-      if (edit !== "table") setActiveName("");
       cancel(true);
     });
   }
@@ -253,54 +337,136 @@ function App() {
     });
   }
   // 只在用户选定来源后取图。先完成尺寸检查和识别，再一次性切换绑定，失败保留旧草稿。
-  function findSource(name = "") {
+  function findSource(name = "", refresh = false) {
     run("查找窗口", async () => {
       if (!isTauri()) throw Error("请在牌镜桌面应用中选择窗口");
       const items = await invoke<Source[]>("sources");
       if (!items.length) throw Error("没有可用窗口，请检查屏幕录制权限");
-      filter("");
+      if (!refresh) filter("");
       setQuick(name);
       list(items);
     });
   }
-  async function scanOpening(target: Source, config: Profile) {
-    const picture = await snapshot(target.key, config.rect, config.size);
-    const found = config.templates.length
-      ? await recognize(picture.url, config.regions, config.templates)
-      : [];
-    const next = handFrom(found);
-    binding.current = { rect: config.rect, size: config.size };
-    bind(target);
-    calibrate(config.regions);
-    save(config.templates);
-    setActiveName(config.name);
-    rename("");
-    feedback("");
-    setFrames([picture]);
-    seek(0);
-    show({ 0: found });
-    magnify(1);
-    if (table.game) {
-      go(1);
+  async function selectPicture(
+    target: Source,
+    config?: Profile,
+    repeat = false,
+  ) {
+    const picture = await snapshot(target.key);
+    if (config && !fits(config, picture)) {
+      prepare(
+        [picture],
+        target,
+        undefined,
+        "配置需要 " +
+          config.size.join(" × ") +
+          "，当前 " +
+          picture.width +
+          " × " +
+          picture.height +
+          "。请恢复窗口大小后刷新，或重新框选。",
+        config,
+      );
       return;
     }
-    // 重新识别只更新候选结果，已有手牌由用户决定是否替换。
-    if (!hand.some(Boolean) && next.some(Boolean)) {
-      changeHand(next);
-      markApplied(found);
-    }
-    setManual(false);
-    go(0);
+    if (target.key.startsWith("m-") && !repeat) {
+      prepare([picture], target, config, "请核对屏幕选区，避免覆盖其他窗口。");
+    } else if (config && (repeat || !dirty)) {
+      const found = await applyFrames(
+        [picture],
+        target,
+        config.rect,
+        repeat ? undefined : config,
+        repeat,
+      );
+      if (!table.game && found?.some((h) => h.region === 0)) review(found);
+    } else if (
+      !config &&
+      !frames.length &&
+      !namesSaved.length &&
+      picture.width >= 120 &&
+      picture.height >= 90
+    ) {
+      await applyFrames([picture], target, full);
+    } else prepare([picture], target, config);
   }
   function selectSource(s: Source) {
-    run("正在捕获", async () => {
+    run("正在读取牌桌", async () => {
       list([]);
-      if (quick) {
-        const config = await invoke<Profile>("load_profile", { name: quick });
-        await scanOpening(s, config);
-      } else prepare([await snapshot(s.key)], s);
+      const config = quick
+        ? await invoke<Profile>("load_profile", { name: quick })
+        : undefined;
+      await selectPicture(s, config);
     });
   }
+  async function importFrames(images: Frame[]) {
+    // 只有唯一同尺寸配置时才预选；用户仍可调整、取消或改用空白布局。
+    let choice: Profile | undefined;
+    if (!dirty && namesSaved.length) {
+      try {
+        const candidates =
+          namesSaved.length === 1
+            ? namesSaved
+            : await invoke<string[]>("profiles", {
+                size: [images[0].width, images[0].height],
+              });
+        if (candidates.length === 1) {
+          const config = await invoke<Profile>("load_profile", {
+            name: candidates[0],
+          });
+          if (fits(config, images[0])) choice = config;
+        }
+      } catch {
+        prepare(
+          images,
+          undefined,
+          undefined,
+          "配置无法读取，请检查模板或使用新布局。",
+        );
+        return;
+      }
+    }
+    prepare(
+      images,
+      undefined,
+      choice,
+      choice
+        ? choice.templates.length
+          ? "已预选同尺寸配置，确认后识别首帧。"
+          : "已预选布局，还需标注牌角。"
+        : "",
+    );
+  }
+  const [managing, setManaging] = useState(false);
+  const [storageRevision, refreshStorage] = useState(0);
+  const manageButton = (
+    <button type="button" disabled={locked} onClick={() => setManaging(true)}>
+      管理配置
+    </button>
+  );
+  const storage = (modal: boolean) => (
+    <Storage
+      key={modal ? "manager" : storageRevision}
+      modal={modal}
+      syncNames={setNames}
+      manage={() => setManaging(true)}
+      close={() => {
+        setManaging(false);
+        refreshStorage((n) => n + 1);
+      }}
+      inGame={!!table.game}
+      active={activeName}
+      changed={(name, action) => {
+        feedback("");
+        if (typeof action === "object") {
+          setNames((old) => old.map((n) => (n === name ? action.rename : n)));
+          if (activeName === name) setActiveName(action.rename);
+        } else if (action === "trash")
+          setNames((old) => old.filter((n) => n !== name));
+        else if (action === "restore") setNames((old) => [name, ...old]);
+      }}
+    />
+  );
   const actions = (
     <>
       <button
@@ -350,14 +516,14 @@ function App() {
           if (files?.length)
             run("正在导入", async () => {
               try {
-                prepare(await read(files));
+                await importFrames(await read(files));
               } finally {
                 file.current!.value = "";
               }
             });
         }}
       />
-      {error && (
+      {error && !sources.length && (
         <div role="alert">
           {error} <button onClick={() => warn("")}>关闭提示</button>
         </div>
@@ -372,18 +538,44 @@ function App() {
           ref={(node) => {
             if (node && !node.open) node.showModal();
           }}
-          onCancel={() => list([])}
+          onCancel={(e) => {
+            if (busy) e.preventDefault();
+            else list([]);
+          }}
           aria-label="选择来源"
         >
           <h3>
-            选择来源 <button onClick={() => list([])}>取消</button>
+            选择来源{" "}
+            <div className="bar">
+              <button disabled={!!busy} onClick={() => findSource(quick, true)}>
+                刷新列表
+              </button>
+              <button disabled={!!busy} onClick={() => list([])}>
+                取消
+              </button>
+            </div>
           </h3>
           <p>
             请在当前桌面展开目标窗口。固定屏幕区域请保持单屏，移动后重新框选。
           </p>
+          {error && <p role="alert">{error}</p>}
+          {namesSaved.length > 0 && (
+            <div className="profile-choices">
+              {[...namesSaved, ""].map((n) => (
+                <button
+                  key={n}
+                  disabled={!!busy}
+                  aria-pressed={quick === n}
+                  onClick={() => setQuick(n)}
+                >
+                  {n || "重新框选"}
+                </button>
+              ))}
+            </div>
+          )}
           {quick && (
             <p>
-              使用 {quick} 读取当前画面。
+              {dirty ? "切换前会保留草稿供核对。" : "选择窗口后立即试识别。"}
               {table.game ? "应用后需核对并继续。" : "确认开局后才会持续采集。"}
             </p>
           )}
@@ -418,7 +610,7 @@ function App() {
         <div role="alert">{table.message}</div>
       )}
       {page === 2 ? (
-        <Settings table={table} />
+        <Settings table={table}>{storage(false)}</Settings>
       ) : page === 0 && table.game ? (
         <Running table={table} setup={() => navigate(1)} />
       ) : page === 0 ? (
@@ -445,11 +637,15 @@ function App() {
                     disabled={locked}
                     onClick={() =>
                       run("更新手牌", () =>
-                        scanOpening(source, { ...profile, name: activeName }),
+                        selectPicture(
+                          source,
+                          { ...profile, name: activeName },
+                          true,
+                        ),
                       )
                     }
                   >
-                    重新识别
+                    {templates.length ? "重新识别" : "刷新画面"}
                   </button>
                 </>
               ) : namesSaved.length ? (
@@ -462,13 +658,24 @@ function App() {
                   用配置识别 · {namesSaved[0]}
                 </button>
               ) : (
-                <button disabled={locked} onClick={() => findSource()}>
+                <button
+                  className="quick-start"
+                  disabled={locked}
+                  onClick={() => findSource()}
+                >
                   选择窗口或屏幕
                 </button>
               )}
+              {frame && (
+                <HandPreview
+                  frame={frame}
+                  region={regions[0]}
+                  hits={hits ?? []}
+                />
+              )}
               {frame ? (
                 <button disabled={locked} onClick={() => navigate(1)}>
-                  查看牌桌
+                  配置牌桌
                 </button>
               ) : (
                 <button disabled={locked} onClick={() => file.current?.click()}>
@@ -484,7 +691,10 @@ function App() {
             <h1>连接牌桌</h1>
             <p>选择窗口持续识别，或导入截图校准和回放。画面仅在本机处理。</p>
             <div className="bar">{actions}</div>
-            <h3>本机配置</h3>
+            <div className="section-head">
+              <h3>本机配置</h3>
+              {manageButton}
+            </div>
             {!namesSaved.length && (
               <p>确认牌桌区域和模板后可保存配置，下次直接选择窗口。</p>
             )}
@@ -508,14 +718,24 @@ function App() {
               <div className="bar source-actions">
                 {actions}
                 <div className="spacer" />
-                <button disabled={locked} onClick={() => navigate(0)}>
+                <button
+                  className="review-action"
+                  disabled={locked}
+                  onClick={() => review(hits)}
+                >
                   {table.game ? "返回本局" : "核对开局 →"}
                 </button>
               </div>
             )}
             <div className="bar preview-title">
               <strong>
-                {pending ? "框选牌桌" : source ? "窗口快照" : "截图序列"}
+                {pending
+                  ? "框选牌桌"
+                  : source
+                    ? "窗口快照"
+                    : frames.length === 1
+                      ? "截图"
+                      : "截图序列"}
               </strong>
               <span>
                 {frame.width} × {frame.height}
@@ -543,6 +763,27 @@ function App() {
                   }
                 >
                   刷新快照
+                </button>
+              )}
+              {source && !editing && (
+                <button
+                  disabled={locked}
+                  onClick={() =>
+                    run("读取窗口", async () => {
+                      const fresh = await snapshot(source.key);
+                      prepare([fresh], source);
+                      if (
+                        binding.current &&
+                        binding.current.size[0] === fresh.width &&
+                        binding.current.size[1] === fresh.height
+                      ) {
+                        change(binding.current.rect);
+                        setReuse(true);
+                      }
+                    })
+                  }
+                >
+                  重新框选
                 </button>
               )}
               {[1, 2, 4].map((n) => (
@@ -587,6 +828,19 @@ function App() {
                     change={change}
                     width={frame.width}
                     height={frame.height}
+                    snap={
+                      edit === "corner"
+                        ? (candidate) => {
+                            pickSuit("");
+                            change(candidate ?? { x: 0, y: 0, w: 0, h: 0 });
+                            hint(
+                              candidate
+                                ? "请核对完整点数。10 需框住两位，识别花色请拖框包含花色。"
+                                : "未找到清晰笔画，请放大后拖动框选。",
+                            );
+                          }
+                        : undefined
+                    }
                   />
                 )}
               </div>
@@ -628,18 +882,20 @@ function App() {
                     </>
                   )}
                   <div className="spacer" />
-                  <button
-                    className="primary"
-                    disabled={locked || !templates.length}
-                    onClick={() => test(false)}
-                  >
-                    测试识别
-                  </button>
+                  {templates.length > 0 && (
+                    <button
+                      className="primary"
+                      disabled={locked || !templates.length}
+                      onClick={() => test(false)}
+                    >
+                      测试识别
+                    </button>
+                  )}
                 </>
               )}
             </div>
           </section>
-          <aside>
+          <aside ref={panel}>
             {editing ? (
               <>
                 <h3>
@@ -651,11 +907,59 @@ function App() {
                 </h3>
                 <p>
                   {edit === "table"
-                    ? "保留完整牌桌，排除无关内容。确认后替换当前序列，默认重置区域与模板。"
+                    ? preset || reuse
+                      ? "确认后按现有区域和模板识别，拖动可调整范围。"
+                      : "画面已包含完整牌桌时直接确认。需要裁剪时，拖动框选牌桌。"
                     : edit === "corner"
-                      ? "放大画面后，框住点数和右侧或下方的花色。只框点数时选「未知」。"
+                      ? "点一下牌面上的点数自动取框，或拖动框住点数与花色。检查预览后选牌面。"
                       : "请框住该位置可能出现的所有牌面。"}
                 </p>
+                {notice && (
+                  <p className="flow-note" role="status">
+                    {notice}
+                  </p>
+                )}
+                {edit === "table" && (
+                  <div className="bar range-tools">
+                    <button disabled={!!busy} onClick={() => change(full)}>
+                      用全图
+                    </button>
+                    {pending?.source && (
+                      <button
+                        disabled={!!busy}
+                        onClick={() =>
+                          run("刷新画面", async () => {
+                            const target = pending.source!;
+                            const fresh = await snapshot(target.key);
+                            const loaded = preset ?? pending.retry;
+                            const match =
+                              loaded && fits(loaded, fresh)
+                                ? loaded
+                                : undefined;
+                            stage({
+                              frames: [fresh],
+                              source: target,
+                              retry: loaded,
+                            });
+                            setPreset(match);
+                            setReuse(false);
+                            allowDiscard(false);
+                            change(match?.rect ?? full);
+                            hint(
+                              loaded && !match
+                                ? "仍需 " +
+                                    loaded.size.join(" × ") +
+                                    "，请调整窗口大小。"
+                                : "已刷新，请核对范围。",
+                            );
+                          })
+                        }
+                      >
+                        刷新画面
+                      </button>
+                    )}
+                  </div>
+                )}
                 {edit === "table" && namesSaved.length > 0 && (
                   <div className="presets">
                     <h3>套用配置</h3>
@@ -677,6 +981,8 @@ function App() {
                               throw Error(
                                 "来源尺寸不同，请恢复原窗口大小与缩放后重试",
                               );
+                            hint("");
+                            allowDiscard(false);
                             setReuse(false);
                             setPreset(loaded);
                             change(loaded.rect);
@@ -689,7 +995,10 @@ function App() {
                     {preset && (
                       <button
                         onClick={() => {
+                          hint("");
+                          allowDiscard(false);
                           setPreset(undefined);
+                          if (pending) stage({ ...pending, retry: undefined });
                           change(full);
                         }}
                       >
@@ -703,9 +1012,22 @@ function App() {
                     <input
                       type="checkbox"
                       checked={reuse}
-                      onChange={(e) => setReuse(e.target.checked)}
+                      onChange={(e) => {
+                        setReuse(e.target.checked);
+                        allowDiscard(false);
+                      }}
                     />
                     沿用区域与模板（相同布局）
+                  </label>
+                )}
+                {replacing && (
+                  <label className="discard">
+                    <input
+                      type="checkbox"
+                      checked={discard}
+                      onChange={(e) => allowDiscard(e.target.checked)}
+                    />
+                    放弃尚未保存的区域与模板
                   </label>
                 )}
                 {edit === "corner" && draft.w > 0 && draft.h > 0 && (
@@ -770,14 +1092,28 @@ function App() {
                   </>
                 )}
                 <p>
-                  选区 {Math.round(frame.width * draft.w)} ×{" "}
+                  {edit === "corner" && <strong>将标注 {label} · </strong>}选区{" "}
+                  {Math.round(frame.width * draft.w)} ×{" "}
                   {Math.round(frame.height * draft.h)} px
                 </p>
+                {edit === "corner" && templates.length < 119 && (
+                  <button
+                    className="wide"
+                    disabled={!!busy || !draft.w || !draft.h}
+                    onClick={() => confirm(true)}
+                  >
+                    确认并继续标注
+                  </button>
+                )}
                 <div className="bar edit-footer">
                   <button
                     className="primary"
-                    disabled={!!busy}
-                    onClick={confirm}
+                    disabled={
+                      !!busy ||
+                      (replacing && !discard) ||
+                      (edit === "corner" && (!draft.w || !draft.h))
+                    }
+                    onClick={() => confirm()}
                   >
                     确认
                   </button>
@@ -820,8 +1156,22 @@ function App() {
                       暂停本局以更换来源
                     </button>
                   ))}
+                {dirty && (
+                  <small className="profile-note">
+                    区域或模板有改动 · 尚未另存
+                  </small>
+                )}
                 {activeName && (
                   <small className="profile-note">配置 · {activeName}</small>
+                )}
+                {!templates.length && (
+                  <button
+                    className="wide primary"
+                    disabled={locked}
+                    onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
+                  >
+                    ＋ 标注牌角
+                  </button>
                 )}
                 <h3>
                   识别区域{" "}
@@ -834,13 +1184,19 @@ function App() {
                   </small>
                 </h3>
                 {hits && (
-                  <small className="match-note">
+                  <small className="match-note" aria-live="polite">
                     {hits.filter((h) => h.region === 0).length} / 27 张手牌 ·
-                    点击区域校准
+                    {hits.some((h) => h.region === 0)
+                      ? "点区域可校准"
+                      : hits.length
+                        ? "仅匹配出牌，请检查手牌区或补录。"
+                        : "未匹配，请检查遮挡、尺寸与模板"}
                   </small>
                 )}
                 {!templates.length && (
-                  <p>先校准下方区域，再标注牌角。也可在选择来源时套用配置。</p>
+                  <p>
+                    核对五个区域，位置不对再点选调整。框出一张牌的点数与花色，标注后自动查找同类牌。
+                  </p>
                 )}
                 {regions.map((r, i) => (
                   <button
@@ -879,10 +1235,12 @@ function App() {
                         t.label
                       }
                       onClick={() => {
-                        setActiveName("");
-                        feedback("");
-                        save(templates.filter((_, j) => i !== j));
-                        show({});
+                        run("更新匹配", () =>
+                          refreshResult(
+                            regions,
+                            templates.filter((_, j) => i !== j),
+                          ),
+                        );
                       }}
                     >
                       <img src={t.url} alt="" />
@@ -895,13 +1253,15 @@ function App() {
                     </button>
                   ))}
                 </div>
-                <button
-                  className="wide"
-                  disabled={locked || templates.length >= 120}
-                  onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
-                >
-                  ＋ 标注牌角
-                </button>
+                {templates.length > 0 && (
+                  <button
+                    className="wide"
+                    disabled={locked || templates.length >= 120}
+                    onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
+                  >
+                    ＋ 标注牌角
+                  </button>
+                )}
                 <form
                   className="save-profile"
                   onSubmit={(e) => {
@@ -909,13 +1269,17 @@ function App() {
                     run("保存配置", async () => {
                       await invoke("save_profile", { profile });
                       setActiveName(profileName.trim());
+                      setDirty(false);
                       setNames((old) => [profileName.trim(), ...old]);
                       feedback("已保存 " + profileName.trim());
                       rename("");
                     });
                   }}
                 >
-                  <h3>保存游戏配置</h3>
+                  <div className="section-head">
+                    <h3>保存游戏配置</h3>
+                    {manageButton}
+                  </div>
                   <input
                     aria-label="配置名称"
                     maxLength={40}
@@ -941,6 +1305,7 @@ function App() {
           </aside>
         </div>
       )}
+      {managing && storage(true)}
     </main>
   );
 }
