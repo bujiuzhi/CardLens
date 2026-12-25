@@ -529,7 +529,8 @@ export function recordFrame(hits: Hit[], old?: Readings): Readings {
     const prior = old?.seats[seat] ?? { last: blank(), cleared: true, turn: 0 };
     if (!faces) {
       // 连续两次空白才结束候选。首次空白保留证据，避免快速出牌被遮一帧就漏记。
-      if (old?.previous[seat]) return { ...prior, gapTurn: old.turn };
+      if (old?.previous[seat] && prior.gapTurn === undefined)
+        return { ...prior, gapTurn: old.turn };
       if (!prior.cleared || prior.candidate)
         return {
           last: prior.last,
@@ -541,6 +542,16 @@ export function recordFrame(hits: Hit[], old?: Readings): Readings {
     const cards = handFrom(hits, seat + 1);
     // 按牌面多重集合比较，不因动画交换位置重置稳定计数。
     const key = cards.join(",");
+    // 一对王短暂被挡住一张，沿用丢一帧的保护。不能仅凭历史把单张记成对子。
+    if (
+      prior.candidate &&
+      prior.gapTurn === undefined &&
+      sum(cards) === 1 &&
+      (cards[0] || cards[1]) &&
+      prior.candidate === cards.map((v) => v * 2).join(",")
+    ) {
+      return { ...prior, gapTurn: old?.turn };
+    }
     const stable = prior.candidate === key;
     const last = prior.last;
     const subset = (a: number[], b: number[]) => a.every((v, i) => v <= b[i]);

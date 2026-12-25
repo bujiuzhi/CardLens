@@ -691,6 +691,18 @@ impl Tracker {
             }
             let old = self.shown[seat];
             let candidate = &mut self.candidates[seat];
+            // 一对王暂时只露出一张时保留候选一帧，必须再次看到完整对子才确认。
+            if classic
+                && !self.missed[seat]
+                && candidate.is_some_and(|(prior, _)| {
+                    count(&prior) == 2
+                        && count(&cards) == 1
+                        && (0..2).any(|rank| prior[rank] == 2 && cards[rank] == 1)
+                })
+            {
+                self.missed[seat] = true;
+                continue;
+            }
             // 容忍一次完全丢帧，仍要求足够多的相同非空观察；连续空白正常清场。
             if classic
                 && cards == ZERO

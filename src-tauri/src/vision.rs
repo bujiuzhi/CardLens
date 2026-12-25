@@ -232,6 +232,16 @@ fn suppress(mut hits: Vec<Hit>) -> Vec<Hit> {
             (a.x + a.w / 2. - b.x - b.w / 2.).abs() < a.w.max(b.w) * 0.56
                 && (a.y + a.h / 2. - b.y - b.h / 2.).abs() < a.h.max(b.h) * 0.56
         }) {
+            // 手牌区与本家出牌区交叠。两种字高都命中同一个王时，优先归到出牌区。
+            if best.region == 0
+                && hit.region == 1
+                && hit.score == 0
+                && best.label == hit.label
+                && matches!(hit.label.as_str(), "大王" | "小王")
+            {
+                *best = hit;
+                continue;
+            }
             // 同一位置两个花色得分相同，保留点数，避免按模板顺序猜花色。
             if best.score == hit.score && best.label != hit.label {
                 if let (Some((a, Some(_))), Some((b, Some(_)))) = (

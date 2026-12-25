@@ -1,5 +1,6 @@
 // 微信掼蛋经典牌角：手牌的花色在点数右方，出牌在下方。
 // 只分析当前帧的笔画与几何关系，不读取配置库、训练图或系统字体。
+mod joker;
 use super::{Hit, Rect};
 use image::RgbImage;
 
@@ -278,6 +279,7 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
     let mut hits = vec![];
     for (region, zone) in zones.iter().enumerate().skip(skip) {
         let hand = region == 0;
+        joker::read(img, *zone, region, unit, &mut hits)?;
         // 托管遮罩可能只压暗手牌下半行。暗色阈值只补缺失位置。
         for dim in [false, true] {
             let start = hits.len();
@@ -307,23 +309,6 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
             };
             for a in &parts {
                 let height = a.h as f32 / unit;
-                // 大小王有纵排 JOKER，至少核对 J、O、K 三行，避免把普通 J 当王。
-                let line = if hand { 33. } else { 25. };
-                if (height - line).abs() < line * 0.15 && a.rank() == Some("J") {
-                    let below = |n: f32| {
-                        parts.iter().find(|p| {
-                            p.red == a.red
-                                && (p.cx() - a.cx()).abs() < line * unit * 0.22
-                                && ((p.cy() - a.cy()) / unit - line * 1.09 * n).abs() < line * 0.18
-                                && (p.h as f32 / unit - line).abs() < line * 0.2
-                        })
-                    };
-                    if let (Some(o), Some(k)) = (below(1.), below(2.)) {
-                        if o.ratio() > 0.67 && k.ratio() > 0.66 {
-                            emit(&mut hits, if a.red { "大王" } else { "小王" }.into(), a, k)
-                        }
-                    }
-                }
                 // 结算时未打出的余牌会缩小后亮出，避免与最后一手同时入账。
                 // 按 1800 宽归一化，常规出牌点数高约 46–52，缩小的余牌约 41。
                 let hand_q = hand && a.hand_q(unit);

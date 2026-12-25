@@ -89,6 +89,34 @@ try {
     "大王",
     ...ranks.slice(2).flatMap((r) => ["♠" + r, "♥" + r]),
   ].join(" ");
+  // 两次完整观察之间只剩单张，重现后不能重复扣。普通 J 独立记账。
+  replay({
+    hand,
+    level: 2,
+    frames: ["小王 小王", "小王", "小王 小王", "小王", "小王 小王", "", ""]
+      .map((face) => ["", "", face, ""])
+      .concat(
+        Array(3).fill(["", "♦J", "", ""]),
+        Array(3).fill(["", "", "", "大王"]),
+      ),
+    expected: [
+      [2, "小王 小王"],
+      [1, "♦J"],
+      [3, "大王"],
+    ],
+  });
+  // 如果对子只闪过一次，随后稳定的单张应只扣一张。
+  replay({
+    hand,
+    level: 2,
+    frames: ["小王 小王", "小王", "小王", "小王", "小王"].map((face) => [
+      "",
+      face,
+      "",
+      "",
+    ]),
+    expected: [[1, "小王"]],
+  });
   const straight = "♣6 ♣5 ♦4 ♠3 ♦2";
   const right = (faces) => ["", "", "", faces];
   replay({
