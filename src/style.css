@@ -1,10 +1,365 @@
 :root {
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
   color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  background: light-dark(#f6f8f7, #101c1a);
-  color: light-dark(#13352f, #edf6f3);
+  --paper: #fff;
+  --bg: #f3f6f5;
+  --line: #dce4e1;
+  --ink: #172e29;
+  --sub: #58716a;
+  --green: #106456;
+  --tint: #def3ed;
+  color: var(--ink);
+  background: var(--bg);
 }
-body { margin: 0; }
-main { display: grid; place-content: center; justify-items: center; min-height: 100vh; text-align: center; }
-h1 { margin: 18px 0 8px; font-size: 26px; }
-p { margin: 0; opacity: 0.74; font-size: 14px; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #192923;
+    --bg: #101b18;
+    --ink: #e1eee9;
+    --line: #34453f;
+    --sub: #adc3bc;
+    --tint: #225246;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h3 {
+  margin: 0;
+}
+main {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+header,
+.bar,
+h3,
+.row,
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  background: var(--paper);
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+header strong {
+  font-size: 18px;
+  margin-right: 6px;
+}
+span,
+small,
+p {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.spacer {
+  flex: 1;
+}
+button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--paper);
+  color: inherit;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+button:hover:enabled,
+button[aria-pressed="true"] {
+  background: var(--tint);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--green);
+  border-color: transparent;
+  color: white;
+}
+button.primary:hover:enabled {
+  background: #147963;
+}
+:focus-visible {
+  outline: 2px solid #21b49a;
+  outline-offset: 1px;
+}
+.empty {
+  margin: auto;
+  text-align: center;
+  padding: 24px;
+}
+.cards {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 36px;
+}
+.cards b {
+  font: 700 22px/1.05 Georgia;
+  text-align: left;
+  padding: 8px;
+  width: 74px;
+  height: 100px;
+  background: white;
+  color: #123f35;
+  box-shadow: 0 8px 25px #0f403421;
+  border-radius: 9px;
+  border: 1px solid #dbe8e2;
+}
+.cards b:first-child {
+  transform: rotate(-17deg) translateY(10px);
+}
+.cards b:nth-child(2) {
+  color: #cd4c33;
+  margin: 0 -16px;
+  z-index: 1;
+}
+.cards b:last-child {
+  transform: rotate(17deg) translateY(10px);
+}
+h1 {
+  font-size: 26px;
+}
+.empty .bar {
+  justify-content: center;
+  margin: 24px 0 20px;
+}
+.empty button {
+  padding: 11px 20px;
+  font-size: 14px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  min-height: 0;
+  flex: 1;
+}
+.left {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px;
+  gap: 12px;
+}
+.viewport {
+  background: #142722;
+  border-radius: 10px;
+  flex: 1;
+  overflow: auto;
+  display: flex;
+}
+.stage {
+  flex: none;
+  position: relative;
+  align-self: flex-start;
+  margin: auto;
+  user-select: none;
+}
+.stage img {
+  width: 100%;
+  display: block;
+}
+.selector {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+}
+.box,
+.region,
+.hit {
+  position: absolute;
+  border: 1.5px solid #6cffe3;
+  border-radius: 0;
+  padding: 0;
+  background: #14dfba10;
+}
+.box {
+  cursor: move;
+  box-shadow: 0 0 0 10000px #001b1966;
+}
+.box i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: white;
+  border: 1px solid #106456;
+  width: 10px;
+  height: 10px;
+}
+.region:hover:enabled {
+  background: #14dfba44;
+}
+.region span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 11px;
+  color: white;
+  background: #085749de;
+  padding: 1px 4px;
+}
+.hit {
+  border-color: #ffd653;
+  color: #fff;
+  background: #67440066;
+  font-weight: bold;
+  font-size: 11px;
+  text-shadow: 0 1px 2px black;
+}
+aside {
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  padding: 18px;
+  overflow: auto;
+}
+h3,
+.row {
+  justify-content: space-between;
+}
+h3 {
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+.row {
+  width: 100%;
+  padding: 9px 3px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.row span {
+  max-width: 65%;
+  font-size: 12px;
+}
+.row + h3 {
+  margin-top: 24px;
+}
+.wide {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.ranks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.chips {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.chips img {
+  height: 20px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.chips button {
+  padding: 4px 7px;
+}
+input[type="range"] {
+  flex: 1;
+  min-width: 50px;
+  accent-color: var(--green);
+}
+dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  margin: auto;
+  width: min(420px, 90%);
+  max-height: 80vh;
+  overflow: auto;
+  background: var(--paper);
+  color: inherit;
+  border: none;
+  border-radius: 16px;
+  padding: 24px;
+}
+[role="alert"] {
+  padding: 8px 20px;
+  background: #fff1dd;
+  color: #893208;
+}
+@media (max-width: 680px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: 55% auto;
+  }
+  header span {
+    display: none;
+  }
+  aside {
+    border: 0;
+  }
+  .left {
+    padding: 8px;
+  }
+  .bar {
+    gap: 4px;
+  }
+  button {
+    padding: 7px;
+  }
+}
+
+dialog::backdrop {
+  background: #06181580;
+}
+.sample {
+  background: var(--bg);
+  padding: 5px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+}
+.updates {
+  background: transparent;
+  border: 0;
+  color: var(--sub);
+}
+.update-dialog [role="status"] {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.update-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 20px;
+}
+.update-dialog input {
+  accent-color: var(--green);
+}
+.update-dialog .bar {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+header button,
+.update-dialog button {
+  min-height: 32px;
+}
+@media (max-width: 540px) {
+  header {
+    padding: 10px 8px;
+    gap: 4px;
+  }
+  header strong {
+    margin: 0;
+  }
+}

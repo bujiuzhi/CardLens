@@ -9,10 +9,10 @@
   },
   "app": {
     "windows": [
-      { "title": "CardLens · 牌镜", "width": 900, "height": 600 }
+      { "title": "CardLens · 牌镜", "minWidth": 460, "minHeight": 480, "width": 900, "height": 600 }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": { "active": false }

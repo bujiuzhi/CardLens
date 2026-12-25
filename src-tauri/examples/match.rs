@@ -1,0 +1,12 @@
+// 供无头浏览器验收调用同一个 Rust 识别器，不启动服务或打开端口。
+#[path = "../src/vision.rs"]
+mod vision;
+fn main() {
+    let mut input: serde_json::Value = serde_json::from_reader(std::io::stdin()).unwrap();
+    let hits = tauri::async_runtime::block_on(vision::recognize(
+        input["url"].take().as_str().unwrap().into(),
+        serde_json::from_value(input["regions"].take()).unwrap(),
+        serde_json::from_value(input["templates"].take()).unwrap(),
+    ));
+    println!("{}", serde_json::to_string(&hits).unwrap());
+}
