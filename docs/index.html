@@ -106,7 +106,7 @@
         </section>
       </div>
       <section id="tour" class="wrap">
-        <h2>从选窗到记牌</h2>
+        <h2>从选窗到下一局</h2>
         <p class="caption">
           点击步骤切换画面，点击图片放大。以下为模拟牌局的客户端截图。
         </p>
@@ -135,8 +135,16 @@
             <button aria-pressed="false" aria-controls="screen">
               <strong>改记录</strong>
               <span
-                >只调合计，直接在余牌表点按。要改某家的张数，点出牌记录修正，漏记时点座位补录。</span
+                >点出牌记录核对点数、花色和座位。漏记时，点对应座位补录。</span
               >
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>调余牌</strong>
+              <span>左键加一，右键减一。这里减去一张红桃 A，主窗和悬浮窗同步显示 74 张。</span>
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>下一局</strong>
+              <span>确认重置后恢复 108 张。已选窗口时等待新手牌，纯手动时打开录入界面。</span>
             </button>
           </div>
           <a id="screen" href="site/window.png" target="_blank" rel="noopener">
@@ -172,8 +180,8 @@
           <details>
             <summary>能直接自动识别微信掼蛋吗？</summary>
             <p>
-              微信掼蛋经典场支持免标注识别。请保持牌桌完整可见，默认手动开始和结束。Mac
-              可在「记牌方式」中开启自动开局与换局。换皮肤、遮挡或中途接入可能导致漏记，可在「设置
+              微信掼蛋经典场支持免标注识别。请保持牌桌完整可见，每局手动开始和结束。
+              确认结束后恢复 108 张。点「重置并开始下一局」可复用已选窗口，等待新手牌。换皮肤、遮挡或中途接入可能导致漏记，可在「设置
               → 高级识别」校准区域和模板。
             </p>
           </details>

@@ -128,19 +128,37 @@ pub async fn snapshot(
     crop: Option<crate::vision::Rect>,
     size: Option<[u32; 2]>,
 ) -> Result<String, String> {
-    encode(capture_region(source, crop, size)?)
+    encode(capture_region(source, crop, size, false)?)
+}
+
+// 系统窗口边框偶尔变化几像素。仅免标注整窗允许这种偏差；屏幕选区和
+// 固定像素模板继续严格检查，避免把邻窗画面或错位模板纳入识别。
+pub(crate) fn size_matches(
+    source: &str,
+    rect: Option<crate::vision::Rect>,
+    size: [u32; 2],
+    actual: (u32, u32),
+    builtin: bool,
+) -> bool {
+    actual == (size[0], size[1])
+        || (builtin
+            && source.starts_with("w-")
+            && rect.is_some_and(|r| r.x == 0. && r.y == 0. && r.w == 1. && r.h == 1.)
+            && actual.0.abs_diff(size[0]) <= 4
+            && actual.1.abs_diff(size[1]) <= 4)
 }
 
 fn capture_region(
     source: String,
     crop: Option<crate::vision::Rect>,
     size: Option<[u32; 2]>,
+    builtin: bool,
 ) -> Result<RgbaImage, String> {
     if source.starts_with("m-") {
         check_overlap(&source, crop.ok_or("请先在桌面框选牌桌")?)?;
     }
     let frame = grab(&source)?;
-    if size.is_some_and(|[w, h]| frame.dimensions() != (w, h)) {
+    if size.is_some_and(|size| !size_matches(&source, crop, size, frame.dimensions(), builtin)) {
         return Err("游戏窗口大小变了，请重新框选牌桌。".into());
     }
     let frame = if let Some(rect) = crop {
@@ -164,7 +182,7 @@ pub async fn preview_table(
     size: [u32; 2],
     regions: [crate::vision::Rect; 5],
 ) -> Result<(String, Vec<crate::vision::Hit>, Option<crate::rounds::Cues>), String> {
-    let frame = capture_region(source, Some(crop), Some(size))?;
+    let frame = capture_region(source, Some(crop), Some(size), true)?;
     let rgb = image::DynamicImage::ImageRgba8(frame).into_rgb8();
     let hits = crate::vision::detect(&rgb, &regions, &vec![], 0)?;
     // 系统文字识别首次加载可能耗时数秒。只允许一帧在途，与 PNG 编码并行，
@@ -215,6 +233,28 @@ pub(crate) fn encode(frame: RgbaImage) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tolerate_only_small_builtin_window_drift() {
+        let full = crate::vision::Rect {
+            x: 0.,
+            y: 0.,
+            w: 1.,
+            h: 1.,
+        };
+        let check = |source: &str, rect, actual, builtin| {
+            size_matches(source, Some(rect), [1920, 1143], actual, builtin)
+        };
+        assert!(check("w-1", full, (1922, 1143), true));
+        assert!(!check("w-1", full, (1922, 1143), false));
+        assert!(!check("m-1", full, (1922, 1143), true));
+        assert!(!check(
+            "w-1",
+            crate::vision::Rect { w: 0.9, ..full },
+            (1922, 1143),
+            true
+        ));
+        assert!(!check("w-1", full, (1920, 1080), true));
+    }
     #[test]
     #[ignore = "仅在用户授权的本机掼蛋窗口执行"]
     fn live() {

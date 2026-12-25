@@ -40,8 +40,15 @@ try {
     );
     for (const id of ["#mac", "#win", "#version"])
       await page.locator(id).click({ trial: true });
-    for (const name of ["核手牌", "查余牌", "改记录", "选窗口"]) {
-      const button = page.getByRole("button", { name: new RegExp(name) });
+    for (const name of [
+      "核手牌",
+      "查余牌",
+      "改记录",
+      "调余牌",
+      "下一局",
+      "选窗口",
+    ]) {
+      const button = page.getByRole("button", { name: new RegExp("^" + name) });
       await button.click();
       assert.equal(await button.getAttribute("aria-pressed"), "true");
       const img = page.locator("#screen img");

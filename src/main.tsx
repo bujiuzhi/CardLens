@@ -60,9 +60,7 @@ function App() {
   const [readings, setReadings] = useState<Readings>();
   const [seenPlay, setSeenPlay] = useState(false);
   const [phase, setPhase] = useState("");
-  const [roundMode, setRoundMode] = useState(false);
   const manualLevel = useRef(false);
-  const [automatic, allowAuto] = useState(false);
   const [manual, setManual] = useState(false);
   const [appliedHits, markApplied] = useState<Hit[]>();
   const [activeName, setActiveName] = useState("");
@@ -94,23 +92,36 @@ function App() {
         warn(String(e));
       });
   }, []);
+  // 下一局是一次性请求。重建预览组件和采集循环，丢弃上一局尚未返回的画面。
+  const [generation, bump] = useState(0);
+  const [nextHand, awaitDeal] = useState<number[]>();
+  const [enterHand, enter] = useState(false);
+  const restart = useRef<number[] | undefined>(undefined);
+  function resetRound(previous?: number[]) {
+    const live = !!previous && !!source && frames.length === 1 && !manual;
+    bump((n) => n + 1);
+    watch(live);
+    awaitDeal(live ? previous : undefined);
+    enter(!!previous && !live);
+    table.notify("");
+    autoHand.current = true;
+    setManual(!!previous && !live && !!source);
+    setSeenPlay(false);
+    setReadings(undefined);
+    setAdjustments({});
+    markApplied(undefined);
+    choose(2);
+    manualLevel.current = false;
+    setPhase("");
+    setPreviewError("");
+    changeHand(ranks.map(() => 0));
+    show({});
+  }
   useEffect(() => {
     if (!table.game && table.revision > 0) {
       go("cards");
-      watch(false);
-      autoHand.current = true;
-      setManual(false);
-      allowAuto(false);
-      setSeenPlay(false);
-      setReadings(undefined);
-      setAdjustments({});
-      markApplied(undefined);
-      choose(2);
-      manualLevel.current = false;
-      setPhase("");
-      setRoundMode(false);
-      changeHand(ranks.map(() => 0));
-      show({});
+      resetRound(restart.current);
+      restart.current = undefined;
     }
   }, [table.game, table.revision]);
 
@@ -197,19 +208,17 @@ function App() {
         if (cancelled || document.querySelector("dialog[open]")) return;
         setFrames([fresh]);
         show({ 0: found });
-        setRoundMode(!!cues);
         settlement = cues?.settled ? settlement + 1 : 0;
         if (settlement >= 2 || cues?.exchange) {
           between = true;
           manualLevel.current = false;
           setSeenPlay(false);
           setReadings(undefined);
-          setAdjustments({});
         }
         const blocked = cues?.settled || !!cues?.exchange;
         const dealt = found.filter((h) => h.region === 0).length;
-        if (!blocked && (!between || dealt >= 20)) {
-          between = false;
+        if (!blocked && between && dealt >= 20) between = false;
+        if (!blocked && !between && !nextHand) {
           setReadings((old) => recordFrame(found, old));
           if (found.some((h) => h.region !== 0)) setSeenPlay(true);
         }
@@ -226,12 +235,27 @@ function App() {
                   : "",
         );
         if (page === "cards" && autoHand.current) {
-          changeHand(handFrom(found));
+          // 等待新局时，旧桌出牌和未发齐的残手都不能写回已清空的数据。
+          const freshHand = handFrom(found);
+          if (
+            nextHand &&
+            (blocked ||
+              dealt !== 27 ||
+              found.some((h) => h.region !== 0) ||
+              freshHand.every((v, i) => v === (nextHand[i] ?? 0)))
+          ) {
+            show({});
+            changeHand(ranks.map(() => 0));
+            markApplied(undefined);
+            return;
+          }
+          changeHand(freshHand);
           markApplied(found);
         }
       } catch (e) {
         if (!cancelled) {
           watch(false);
+          awaitDeal(undefined);
           setPreviewError(String(e));
         }
       } finally {
@@ -249,8 +273,12 @@ function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [preview, source, regions, templates, page]);
+  }, [preview, source, regions, templates, page, generation, nextHand]);
   function navigate(i: Page) {
+    if (i !== "cards") {
+      awaitDeal(undefined);
+      enter(false);
+    }
     warn("");
     table.notify("");
     go(i);
@@ -359,11 +387,11 @@ function App() {
     };
     setFrames(items);
     seek(0);
+    awaitDeal(undefined);
     bind(target);
     setAdjustments({});
     setReadings(target ? recordFrame(found) : undefined);
     setPhase("");
-    setRoundMode(false);
     if (source) manualLevel.current = false;
     setSeenPlay(!!target && found.some((h) => h.region !== 0));
     setPreviewError("");
@@ -709,6 +737,7 @@ function App() {
         disabled={locked}
         onClick={() => {
           setPreviewError("");
+          awaitDeal(undefined);
           watch(!watching);
         }}
       >
@@ -719,6 +748,7 @@ function App() {
         onClick={() => {
           watch(false);
           autoHand.current = false;
+          awaitDeal(undefined);
           bind(undefined);
           setSeenPlay(false);
           setReadings(undefined);
@@ -804,19 +834,29 @@ function App() {
         <Running
           key={table.game.round}
           table={table}
+          nextLive={!!source && !manual}
+          nextRound={async () => {
+            restart.current = table.game!.initial;
+            if (!(await table.send({ kind: "reset" })))
+              restart.current = undefined;
+          }}
           setup={() => navigate("advanced")}
         />
       ) : page === "cards" ? (
         <Opening
+          key={generation}
+          resetRound={() => resetRound(hand)}
+          nextHand={nextHand}
+          enterHand={enterHand}
+          cancelNext={() => {
+            awaitDeal(undefined);
+            enter(false);
+          }}
           adjustments={adjustments}
           setAdjustments={setAdjustments}
           readings={readings}
           phase={preview && autoHand.current ? phase : ""}
-          roundMode={roundMode}
           seenPlay={seenPlay}
-          automatic={automatic}
-          allowAuto={allowAuto}
-          livePreview={preview && autoHand.current}
           table={table}
           source={previewError ? undefined : source?.key}
           profile={profile}
@@ -825,8 +865,8 @@ function App() {
           markApplied={markApplied}
           hand={hand}
           change={(v) => {
+            awaitDeal(undefined);
             autoHand.current = false;
-            watch(false);
             changeHand(v);
           }}
           level={level}
@@ -837,6 +877,7 @@ function App() {
           }}
           manual={manual}
           setManual={(v) => {
+            awaitDeal(undefined);
             setManual(v);
             if (v) watch(false);
           }}
@@ -845,7 +886,7 @@ function App() {
             <div className="setup-tools">
               {actions}
               {liveTools}
-              {frame && (
+              {frame && hits && (
                 <HandPreview
                   frame={frame}
                   region={regions[0]}

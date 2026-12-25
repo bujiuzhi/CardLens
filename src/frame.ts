@@ -100,13 +100,17 @@ export function suggestedLayout(
   const ratio = frame.width / frame.height;
   if ((title && !title.includes("掼蛋")) || ratio < 1.59 || ratio > 1.82)
     return layout;
-  // 手动框选常会裁去顶部小程序标题栏，按牌桌底边和宽度还原五区。
-  const scale = ratio > 1.68 ? ratio / (18 / 11) : 1;
+  // 牌面随宽度缩放，标题栏只改变顶部留白。连续地从底边定位，避免
+  // Windows 标题栏使宽高比跨过阈值时整行跳动。出牌区上下各留 11 个基准像素。
+  const scale = ratio / (18 / 11);
   return [
     { x: 0.03, y: 0.384, w: 0.94, h: 0.538 },
     { x: 0.291, y: 0.378, w: 0.419, h: 0.094 },
     { x: 0.13, y: 0.32, w: 0.339, h: 0.094 },
     { x: 0.304, y: 0.167, w: 0.393, h: 0.099 },
     { x: 0.531, y: 0.32, w: 0.345, h: 0.094 },
-  ].map((r) => ({ ...r, y: 1 - (1 - r.y) * scale, h: r.h * scale }));
+  ].map((r, i) => {
+    const pad = i === 0 ? 0 : 0.01;
+    return { ...r, y: 1 - (1 - r.y + pad) * scale, h: (r.h + 2 * pad) * scale };
+  });
 }

@@ -97,10 +97,24 @@ try {
   await shot("play");
   await page.locator(".history-line").first().click();
   await shot("edit");
+  await page.keyboard.press("Escape");
+  // 模拟右键减去一张红桃 A，悬浮窗也必须展示同一份余量。
+  await page
+    .locator(".stock-blocks tbody tr")
+    .nth(2)
+    .locator("td")
+    .nth(3)
+    .click({ button: "right" });
+  await page.getByText("其余三家 74 张").waitFor();
+  await page.getByText(/余牌微调.*♥A-1/).waitFor();
+  await shot("adjust");
+  await click("重置并开始下一局");
+  await page.getByRole("dialog", { name: "重置并开始下一局" }).waitFor();
+  await shot("next");
   const overlay = await context.newPage();
   await overlay.setViewportSize({ width: 642, height: 140 });
   await overlay.goto(url + "?counter");
-  await overlay.getByText("其余三家 75 张").waitFor({ timeout: 5000 });
+  await overlay.getByText("其余三家 74 张").waitFor({ timeout: 5000 });
   await shot("float", overlay);
 } finally {
   await browser.close();

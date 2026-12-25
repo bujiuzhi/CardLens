@@ -263,7 +263,7 @@ button {
   cursor: pointer;
   border: 0;
   background: transparent;
-  padding: 22px 24px;
+  padding: 13px 20px;
   border-radius: 18px;
 }
 button:hover {
@@ -397,7 +397,7 @@ footer {
     margin-top: 26px;
   }
   .choices {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     position: relative;
     padding-bottom: 136px;
   }
@@ -410,7 +410,7 @@ footer {
   }
   button span {
     position: absolute;
-    top: 54px;
+    top: 108px;
     left: 0;
     text-align: left;
     font-size: 15px;

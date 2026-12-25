@@ -187,9 +187,33 @@ pub struct Game {
 #[derive(Clone, Debug)]
 enum Undo {
     Adjust(usize, Option<[i8; 5]>),
+    Hand(Cards),
     Append,
     Replace(usize, Entry),
     Remove(usize, Entry),
+}
+// 三家出牌与手动余牌修正合并后再扣库存，正向修正退回误扣，负向修正补扣。
+// 仅修正点数时无法指定退回哪张花色，保留每种花色能确定的最少出牌数。
+fn accounted(mut played: Cards, adjustments: &Adjustments) -> Result<Cards, String> {
+    for (&i, offset) in adjustments {
+        let total = i16::from(played[i]) - i16::from(offset[0]);
+        if total < 0 {
+            return Err(format!("{} 已全部计入，请核对手牌或出牌记录", RANKS[i]));
+        }
+        played[i] = total as u8;
+        if i < 2 {
+            continue;
+        }
+        let mut known = [0i16; 4];
+        for (s, n) in known.iter_mut().enumerate() {
+            *n = (i16::from(played.known[s][i - 2]) - i16::from(offset[s + 1])).max(0);
+        }
+        let unassigned = (known.iter().sum::<i16>() - total).max(0);
+        for (s, n) in known.into_iter().enumerate() {
+            played.known[s][i - 2] = (n - unassigned).max(0) as u8;
+        }
+    }
+    Ok(played)
 }
 impl Game {
     pub fn new(hand: Cards, level: usize, live: bool) -> Result<Self, String> {
@@ -238,9 +262,14 @@ impl Game {
             if seat >= 4 || n == 0 || n > left[seat] as u32 {
                 return Err(format!("第 {} 手张数或座位不正确", i + 1));
             }
-            deduct(if seat == 0 { &mut hand } else { &mut others }, &cards)
-                .map_err(|msg| format!("第 {} 手：{msg}", i + 1))?;
+            if seat == 0 {
+                deduct(&mut hand, &cards).map_err(|msg| format!("第 {} 手：{msg}", i + 1))?;
+            }
             cards.validate()?;
+            let bucket = &mut played[usize::from(seat != 0)];
+            for (n, add) in bucket.iter_mut().zip(cards.ranks) {
+                *n += add;
+            }
             for (row, add) in played[usize::from(seat != 0)]
                 .known
                 .iter_mut()
@@ -252,6 +281,8 @@ impl Game {
             }
             left[seat] -= n as u8;
         }
+        played[1] = accounted(played[1], &self.adjustments)?;
+        deduct(&mut others, &played[1])?;
         reconcile(self.initial, &mut hand, &mut others, played)?;
         self.hand = hand;
         self.left = left;
@@ -295,6 +326,44 @@ impl Game {
         }
         Ok(())
     }
+    // 用户修改的是当前手牌。把已出的本家牌加回再回放，避免重复扣除。
+    pub fn correct_hand(&mut self, mut hand: Cards) -> Result<(), String> {
+        if count(&hand) != u32::from(self.left[0]) {
+            return Err(format!(
+                "请保留 {} 张手牌，张数不对时请修正出牌记录",
+                self.left[0]
+            ));
+        }
+        if hand == self.hand {
+            return Ok(());
+        }
+        for e in self.entries.iter().filter(|e| e.play.seat == 0) {
+            for (n, add) in hand.iter_mut().zip(e.play.cards.ranks) {
+                *n += add;
+            }
+            for (row, add) in hand.known.iter_mut().zip(e.play.cards.known) {
+                for (n, v) in row.iter_mut().zip(add) {
+                    *n += v;
+                }
+            }
+        }
+        hand.validate()?;
+        let old = std::mem::replace(&mut self.initial, hand);
+        if let Err(e) = self.apply(self.entries.clone()) {
+            self.initial = old;
+            return Err(e);
+        }
+        self.edits.push(Undo::Hand(old));
+        self.can_undo = true;
+        Ok(())
+    }
+    fn set_adjustment(&mut self, rank: usize, value: Option<[i8; 5]>) {
+        if let Some(offset) = value {
+            self.adjustments.insert(rank, offset);
+        } else {
+            self.adjustments.remove(&rank);
+        }
+    }
     // 余牌校正不生成虚构的出牌记录，也不改变识别器的去重状态。
     pub fn adjust(&mut self, rank: usize, offset: [i8; 5]) -> Result<(), String> {
         if rank >= 15
@@ -309,10 +378,10 @@ impl Game {
         if old.unwrap_or_default() == offset {
             return Ok(());
         }
-        if offset == [0; 5] {
-            self.adjustments.remove(&rank);
-        } else {
-            self.adjustments.insert(rank, offset);
+        self.set_adjustment(rank, (offset != [0; 5]).then_some(offset));
+        if let Err(e) = self.apply(self.entries.clone()) {
+            self.set_adjustment(rank, old);
+            return Err(e);
         }
         self.edits.push(Undo::Adjust(rank, old));
         self.can_undo = true;
@@ -320,26 +389,28 @@ impl Game {
     }
     /// 返回是否只撤销了余牌校正，供会话判断是否需要暂停识别。
     pub fn undo(&mut self) -> Result<bool, String> {
-        let previous = self.edits.pop().ok_or("还没有可撤销的操作")?;
+        let previous = self.edits.last().cloned().ok_or("还没有可撤销的操作")?;
         let mut entries = self.entries.clone();
+        let initial = self.initial;
+        let offsets = self.adjustments.clone();
+        let adjustment = matches!(previous, Undo::Adjust(..));
         match previous {
-            Undo::Adjust(rank, old) => {
-                if let Some(value) = old {
-                    self.adjustments.insert(rank, value);
-                } else {
-                    self.adjustments.remove(&rank);
-                }
-                self.can_undo = !self.edits.is_empty();
-                return Ok(true);
-            }
+            Undo::Adjust(rank, old) => self.set_adjustment(rank, old),
+            Undo::Hand(cards) => self.initial = cards,
             Undo::Append => {
                 entries.pop();
             }
             Undo::Replace(i, e) => entries[i] = e,
             Undo::Remove(i, e) => entries.insert(i, e),
         }
+        if let Err(e) = self.apply(entries) {
+            self.initial = initial;
+            self.adjustments = offsets;
+            return Err(e);
+        }
+        self.edits.pop();
         self.can_undo = !self.edits.is_empty();
-        self.apply(entries).map(|_| false)
+        Ok(adjustment)
     }
     pub fn wait_round(&mut self, stage: &'static str) -> bool {
         if self.waiting == Some(stage) {
@@ -365,6 +436,7 @@ impl Game {
         self.capture_issue = false;
         self.paused = true;
         self.warning = msg.into();
+        self.tracker.missed = [false; 4];
         self.tracker.candidates = Default::default()
     }
     pub fn resolve(&mut self, play: Play) -> Result<(), String> {
@@ -417,7 +489,7 @@ impl Game {
                 && playable(&cards, self.level)
             {
                 self.tracker.shown[seat] = cards;
-                self.tracker.last = Some((seat, cards.ranks));
+                self.tracker.accept(seat);
                 return self.record_seen(Play { seat, cards });
             }
             retry.remaining -= 1;
@@ -432,6 +504,7 @@ impl Game {
             return true;
         }
         let before = self.tracker.shown;
+        let recent = self.tracker.recent;
         let plays = self.tracker.advance(frame, classic, self.level);
         // 同一手花色重新露出时只更新明细，不新增一手、不重复扣点数。
         let mut enriched = false;
@@ -466,6 +539,32 @@ impl Game {
         let p = plays[0].clone();
         let old = before[p.seat];
         if old != ZERO && old.iter().zip(p.cards.ranks).all(|(&a, b)| a <= b) {
+            // 动画先露出一部分合法的牌（如对子），随后才露全。只允许短时间内
+            // 原位补全最后一次自动记录，不能改写人工修正或跨座位合并。
+            if classic
+                && recent == Some(p.seat)
+                && playable(&p.cards, self.level)
+                && old
+                    .known
+                    .iter()
+                    .flatten()
+                    .zip(p.cards.known.iter().flatten())
+                    .all(|(a, b)| a <= b)
+            {
+                let mut next = self.entries.clone();
+                if let Some(last) = next.last_mut() {
+                    if last.source == "识别" && last.play.seat == p.seat && last.play.cards == old
+                    {
+                        last.play.cards = p.cards;
+                        if self.apply(next).is_ok() {
+                            if self.left.iter().filter(|n| **n == 0).count() >= 3 {
+                                self.pause("三家已出完，请核对记录后点「结束本局」。");
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
             self.pause("上一手可能少记了。请点出牌记录修改。");
             return true;
         }
@@ -481,8 +580,9 @@ impl Game {
         self.record_seen(p)
     }
     fn record_seen(&mut self, p: Play) -> bool {
-        if let Err(msg) = self.edit(None, Some(p), true) {
-            self.pause(&msg)
+        if let Err(msg) = self.edit(None, Some(p.clone()), true) {
+            self.pause(&msg);
+            self.review = Some(p);
         }
         true
     }
@@ -543,20 +643,69 @@ struct Tracker {
     shown: [Cards; 4],
     candidates: [Option<(Cards, u8)>; 4],
     baseline: bool,
-    last: Option<(usize, [u8; 15])>,
+    // 确认空白后仍保留原牌，直到另一家真正出牌才允许同牌再计。
+    cleared: [bool; 4],
+    missed: [bool; 4],
+    // 清空待确认的第一帧，另一家可能已完成出牌。不能让确认顺序吃掉这一轮。
+    reply_in_gap: [bool; 4],
+    recent: Option<usize>,
+    age: u8,
 }
 impl Tracker {
+    fn accept(&mut self, seat: usize) {
+        self.recent = Some(seat);
+        self.age = 0;
+        for i in 0..4 {
+            if i != seat && self.candidates[i].is_some_and(|(cards, _)| cards == ZERO) {
+                self.reply_in_gap[i] = true;
+            }
+            if i != seat && self.cleared[i] {
+                self.shown[i] = ZERO;
+                self.cleared[i] = false;
+            }
+        }
+    }
+
     fn advance(&mut self, frame: [Cards; 4], classic: bool, level: usize) -> Vec<Play> {
         if self.baseline {
-            self.shown = frame;
+            // 暂停期间的首帧可能恰好被遮挡，空白不能抹去暂停前的牌。
+            for (i, cards) in frame.into_iter().enumerate() {
+                self.reply_in_gap[i] = false;
+                self.cleared[i] = cards == ZERO;
+                if cards != ZERO {
+                    self.shown[i] = cards;
+                }
+            }
+            self.recent = None;
             self.baseline = false;
             return vec![];
         }
+        self.age = self.age.saturating_add(1);
+        if self.age >= 7 {
+            self.recent = None;
+        }
         let mut plays = vec![];
         for (seat, cards) in frame.into_iter().enumerate() {
+            if cards != ZERO {
+                self.reply_in_gap[seat] = false;
+            }
             let old = self.shown[seat];
             let candidate = &mut self.candidates[seat];
+            // 容忍一次完全丢帧，仍要求足够多的相同非空观察；连续空白正常清场。
+            if classic
+                && cards == ZERO
+                && !self.missed[seat]
+                && candidate.is_some_and(|(c, _)| c != ZERO)
+            {
+                self.missed[seat] = true;
+                continue;
+            }
+            if self.missed[seat] && cards == ZERO {
+                *candidate = Some((ZERO, 1));
+            }
+            self.missed[seat] = false;
             if old == cards {
+                self.cleared[seat] = false;
                 *candidate = None;
                 continue;
             }
@@ -581,9 +730,14 @@ impl Tracker {
             }
             *candidate = None;
             if cards == ZERO {
-                self.shown[seat] = ZERO;
+                if self.reply_in_gap[seat] {
+                    self.shown[seat] = ZERO;
+                    self.reply_in_gap[seat] = false;
+                }
+                self.cleared[seat] = true;
                 continue;
             }
+            self.cleared[seat] = false;
             // 同一手牌局部消失不产生新事件。空白后还需其他玩家的出牌证据。
             if cards.iter().zip(old.ranks).all(|(&a, b)| a <= b) {
                 if cards.ranks == old.ranks
@@ -599,13 +753,10 @@ impl Tracker {
                 continue;
             }
             self.shown[seat] = cards;
-            if self.last == Some((seat, cards.ranks)) {
-                continue;
-            }
             plays.push(Play { seat, cards });
         }
         if plays.len() == 1 {
-            self.last = Some((plays[0].seat, plays[0].cards.ranks))
+            self.accept(plays[0].seat)
         }
         plays
     }
@@ -638,10 +789,10 @@ mod tests {
         let change = [-1, 0, -1, 0, 0];
         g.adjust(2, change).unwrap();
         assert!(g.entries.is_empty());
-        assert_eq!(count(&g.others), 81);
+        assert_eq!(count(&g.others), 80);
         g.edit(None, Some(play(2, 1)), false).unwrap();
         assert_eq!(g.adjustments[&2], change);
-        assert_eq!(count(&g.others), 80);
+        assert_eq!(count(&g.others), 79);
         g.adjust(2, [0; 5]).unwrap();
         assert!(g.adjustments.is_empty());
         assert!(g.undo().unwrap());
@@ -649,6 +800,37 @@ mod tests {
         assert!(!g.undo().unwrap());
         assert!(g.undo().unwrap());
         assert!(g.adjustments.is_empty() && !g.can_undo);
+        assert_eq!(count(&g.others), 81);
+    }
+    #[test]
+    fn manual_pool_takes_priority_and_hand_replays_once() {
+        let mut g = game();
+        g.edit(None, Some(play(0, 1)), false).unwrap();
+        let mut corrected = g.hand;
+        corrected[3] -= 1;
+        corrected[2] += 1;
+        g.correct_hand(corrected).unwrap();
+        assert_eq!((g.hand[3], g.others[3], g.others[2]), (1, 6, 7));
+        g.adjust(3, [-6, 0, 0, 0, 0]).unwrap();
+        assert_eq!(g.others[3], 0);
+        g.record_seen(play(1, 1));
+        assert!(g.paused && g.review.is_some());
+        assert_eq!(g.entries.len(), 1);
+        assert_eq!(g.others[3], 0);
+        assert!(g.undo().unwrap());
+        assert!(!g.undo().unwrap());
+        assert_eq!((g.hand[3], g.others[3], g.left[0]), (2, 5, 26));
+    }
+    #[test]
+    fn returned_card_is_available_to_later_plays() {
+        let mut g = game();
+        g.edit(None, Some(play(1, 5)), true).unwrap();
+        g.adjust(3, [1, 0, 0, 0, 0]).unwrap();
+        g.edit(None, Some(play(2, 1)), true).unwrap();
+        assert_eq!(g.others[3], 0);
+        assert_eq!(g.entries.len(), 2);
+        assert!(g.adjust(3, [-1, 0, 0, 0, 0]).is_err());
+        assert_eq!(g.adjustments[&3][0], 1);
     }
     #[test]
     fn accounting() {
@@ -815,6 +997,78 @@ mod tests {
         assert_eq!(g.entries.len(), 3);
     }
 
+    #[test]
+    fn interrupted_straight_and_reappearing_subset() {
+        let mut g = game();
+        let mut f = [ZERO; 4];
+        for label in ["♣6", "♣5", "♦4", "♠3", "♦2"] {
+            f[3].add_label(label).unwrap();
+        }
+        for frame in [f, [ZERO; 4], f, f, [ZERO; 4], [ZERO; 4]] {
+            g.observe_frame(frame, true);
+        }
+        assert_eq!(g.left[3], 22);
+        let mut partial = [ZERO; 4];
+        partial[3].add_label("♣6").unwrap();
+        for frame in [partial, partial, partial, f, f] {
+            g.observe_frame(frame, true);
+        }
+        assert_eq!(g.entries.len(), 1);
+        assert_eq!(g.entries[0].play.cards, f[3]);
+        assert_eq!(count(&g.others), 76);
+        assert!(!g.paused);
+    }
+    #[test]
+    fn animation_expands_one_automatic_play_and_undo() {
+        let mut g = game();
+        let mut f = [ZERO; 4];
+        for label in ["♥5", "♠5"] {
+            f[1].add_label(label).unwrap();
+        }
+        for _ in 0..2 {
+            g.observe_frame(f, true);
+        }
+        for label in ["♦5", "♣5"] {
+            f[1].add_label(label).unwrap();
+        }
+        for _ in 0..4 {
+            g.observe_frame(f, true);
+        }
+        assert!(!g.paused);
+        assert_eq!(g.entries.len(), 1);
+        assert_eq!(g.left[1], 23);
+        assert_eq!(count(&g.others), 77);
+        g.undo().unwrap();
+        assert_eq!(count(&g.others), 81);
+        assert!(!g.can_undo);
+    }
+    #[test]
+    fn new_play_during_clear_is_not_an_expansion() {
+        let mut g = game();
+        let mut f = [ZERO; 4];
+        f[3].add_label("♥3").unwrap();
+        for _ in 0..3 {
+            g.observe_frame(f, true);
+        }
+        f[2].add_label("♦4").unwrap();
+        for _ in 0..2 {
+            g.observe_frame(f, true);
+        }
+        f[3] = ZERO;
+        for _ in 0..2 {
+            g.observe_frame(f, true);
+        }
+        f[2] = ZERO;
+        for label in ["♠3", "♥3", "♦3", "♦3"] {
+            f[3].add_label(label).unwrap();
+        }
+        for _ in 0..2 {
+            g.observe_frame(f, true);
+        }
+        assert!(!g.paused);
+        assert_eq!(g.entries.len(), 3);
+        assert_eq!(g.left, [27, 27, 26, 22]);
+    }
     #[test]
     fn stability() {
         let mut g = game();

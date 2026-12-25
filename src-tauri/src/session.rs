@@ -107,7 +107,13 @@ impl Scanner {
         }
         let frame = capture::grab(&self.source)?;
         let p = &self.config;
-        if [frame.width(), frame.height()] != p.size {
+        if !capture::size_matches(
+            &self.source,
+            Some(p.rect),
+            p.size,
+            frame.dimensions(),
+            self.patterns.is_empty(),
+        ) {
             return Err("游戏窗口大小变了，请重新框选牌桌。".into());
         }
         let (x, y, w, h) = p.rect.pixels(frame.width(), frame.height())?;
@@ -125,16 +131,17 @@ impl Scanner {
         }
         // 静止区域复用结果，仍送入稳定帧判定。背景动画和手牌变化无需重新匹配。
         if let Some((previous, cards)) = cache {
-            let unchanged = p.regions.iter().skip(1).all(|rect| {
-                let Ok((x, y, a, b)) = rect.pixels(w, h) else {
-                    return false;
-                };
-                (y..y + b).all(|row| {
-                    let start = ((row * w + x) * 3) as usize;
-                    let range = start..start + a as usize * 3;
-                    previous.as_raw()[range.clone()] == rgb.as_raw()[range]
-                })
-            });
+            let unchanged = previous.dimensions() == rgb.dimensions()
+                && p.regions.iter().skip(1).all(|rect| {
+                    let Ok((x, y, a, b)) = rect.pixels(w, h) else {
+                        return false;
+                    };
+                    (y..y + b).all(|row| {
+                        let start = ((row * w + x) * 3) as usize;
+                        let range = start..start + a as usize * 3;
+                        previous.as_raw()[range.clone()] == rgb.as_raw()[range]
+                    })
+                });
             if unchanged {
                 return Ok((*cards, cues, hand));
             }
@@ -187,6 +194,9 @@ impl Inner {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    Hand {
+        cards: Cards,
+    },
     Adjust {
         rank: usize,
         offset: [i8; 5],
@@ -195,8 +205,6 @@ pub enum Action {
         #[serde(default)]
         adjustments: Vec<(usize, [i8; 5])>,
         hand: Cards,
-        #[serde(default)]
-        continuous: bool,
         level: usize,
         source: Option<String>,
         profile: Option<Box<Profile>>,
@@ -337,7 +345,6 @@ impl Inner {
             Action::Start {
                 adjustments,
                 hand,
-                continuous,
                 level,
                 source,
                 profile,
@@ -351,8 +358,7 @@ impl Inner {
                 }
                 if let Some(source) = source {
                     let config = *profile.ok_or("请先确认牌桌范围")?;
-                    game.continuous =
-                        continuous && cfg!(target_os = "macos") && config.templates.is_empty();
+                    // 每局只由用户确认开始，旧客户端传入的连局选项也不启用。
                     self.scanner = Some(Scanner::bind(source, config, &mut game)?);
                     start = true;
                 }
@@ -390,6 +396,7 @@ impl Inner {
                         g.resume()
                     }
                     Action::Resolve { play } => g.resolve(play)?,
+                    Action::Hand { cards } => g.correct_hand(cards)?,
                     Action::Adjust { rank, offset } => g.adjust(rank, offset)?,
                     Action::Undo => {
                         if !g.undo()? && g.live {
@@ -442,7 +449,6 @@ mod tests {
         let mut table = Inner::default();
         let action = Action::Start {
             adjustments: Default::default(),
-            continuous: false,
             hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 .try_into()
                 .unwrap(),
@@ -466,7 +472,6 @@ mod tests {
         let table = Table::default();
         let start = || Action::Start {
             adjustments: Default::default(),
-            continuous: false,
             hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
                 .try_into()
                 .unwrap(),

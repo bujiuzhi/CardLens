@@ -659,6 +659,22 @@ try {
   await checkButtons(page);
   await page.screenshot({ path: "artifacts/竖窗本局.png" });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  // 已经出过本家牌，再调手牌只影响相应点数和花色，不重复扣本家、不丢历史。
+  await btn("本家余牌 · 26").click();
+  await btn("核对手牌").click();
+  await btn("添加♠K").click(minus);
+  assert(await btn("完成").isDisabled());
+  await btn("添加♥Q").click();
+  await btn("完成").click();
+  await page.locator("dialog.hand-editor").waitFor({ state: "hidden" });
+  await total(79);
+  assert.equal(await suitCell(0, 4).textContent(), "1");
+  assert.equal(await suitCell(1, 5).textContent(), "1");
+  assert.equal(await page.locator(".history-line").count(), 2);
+  await btn("撤销").click();
+  await suitCell(0, 4).filter({ hasText: "·" }).waitFor();
+  assert.equal(await suitCell(0, 4).textContent(), "·");
+  assert.equal(await suitCell(1, 5).textContent(), "2");
   await btn("补录左家出牌").click();
   await btn("红桃").click();
   await checkButtons(page);
@@ -1011,10 +1027,11 @@ try {
   await btn("核对手牌").click();
   await btn("添加♣K").click();
   await btn("完成").click();
-  await btn("继续预览").waitFor();
+  await btn("暂停预览").waitFor();
+  await page.waitForTimeout(750);
   await page.getByText("本家手牌　2 / 27").waitFor();
+  assert.equal(await suitCell(2, 4).textContent(), "1");
   await page.evaluate(() => (window.lost = true));
-  await btn("继续预览").click();
   await page.getByText("来源已关闭", { exact: false }).waitFor();
   await btn("断开").click();
   await page.evaluate(() => (window.lost = false));
@@ -1164,7 +1181,7 @@ try {
       if (cmd === "snapshot") return "data:image/png;base64," + png;
       if (cmd === "recognize") {
         window.samples++;
-        return labels
+        return (window.freshHand ? ["小王", ...labels.slice(1)] : labels)
           .slice(0, window.samples === 2 ? 26 : 27)
           .map((label, i) => ({
             label,
@@ -1202,7 +1219,7 @@ try {
   await page.waitForFunction(() => window.samples >= 7);
   assert.equal(await page.evaluate(() => window.startInfo), undefined);
   const autoRounds = page.getByLabel("自动开局与换局");
-  assert.equal(await autoRounds.isChecked(), false);
+  assert.equal(await autoRounds.count(), 0);
   await btn("开始记牌").click();
   await total(81);
   const [sourceKey, templateCount, samples, selectedLevel] =
@@ -1212,7 +1229,7 @@ try {
     ["w-stable", 0, 4],
   );
   assert(samples >= 7);
-  assert.equal(await page.evaluate(() => window.following), false);
+  assert.equal(await page.evaluate(() => window.following), undefined);
   assert.equal(
     await page.locator(".flushes [aria-label=黑桃已排除]").count(),
     1,
@@ -1224,7 +1241,7 @@ try {
   await page.getByRole("tooltip").waitFor({ state: "hidden" });
   await btn("结束本局").click();
   await btn("确认结束").click();
-  // 已见出牌后，只有明确结算才恢复自动开局。进还贡期间即使有 27 张也不能入账。
+  // 已见出牌后，明确结算才解除出牌保护。进还贡期间即使有 27 张也不能入账。
   await page.evaluate(() => {
     const host = window.__TAURI_INTERNALS__,
       previous = host.invoke;
@@ -1271,7 +1288,7 @@ try {
   await btn("开始记牌").click();
   await total(81);
   assert.equal(await page.evaluate(() => window.startInfo[3]), 8);
-  assert.equal(await page.evaluate(() => window.following), false);
+  assert.equal(await page.evaluate(() => window.following), undefined);
   await btn("结束本局").click();
   await btn("确认结束").click();
   await btn("继续预览").waitFor();
@@ -1279,19 +1296,42 @@ try {
     window.samples = 0;
     window.startInfo = null;
   });
-  await page.getByText("记牌方式", { exact: true }).click();
-  await autoRounds.check();
+  assert.deepEqual(await stock.allTextContents(), deck);
+  assert.equal(await btn("对照原图").count(), 0);
   await btn("继续预览").click();
+  await page.waitForFunction(() => window.samples >= 7);
+  assert.equal(await page.evaluate(() => window.startInfo), null);
+  await page.getByText("81 张 · 预览").waitFor();
+  await btn("开始记牌").click();
   await total(81);
-  assert.equal(await page.evaluate(() => window.startInfo[2]), 5);
+  assert.equal(await page.evaluate(() => window.startInfo[0]), "w-stable");
   assert.equal(await page.evaluate(() => window.startInfo[3]), 8);
-  assert.equal(await page.evaluate(() => window.following), true);
+  assert.equal(await page.evaluate(() => window.following), undefined);
+  await suitCell(1, 4).click(minus);
+  await total(80);
+  await page.evaluate(() => {
+    window.samples = 0;
+    window.startInfo = null;
+  });
+  await btn("重置并开始下一局").click();
+  await btn("确认并开始下一局").click();
+  await page.waitForFunction(() => window.samples >= 6);
+  assert.equal(await page.evaluate(() => window.startInfo), null);
+  await btn("取消等待").waitFor();
+  assert.deepEqual(await stock.allTextContents(), deck);
+  await page.getByText("本家手牌　0 / 27").waitFor();
+  await page.evaluate(() => (window.freshHand = true));
+  await total(81);
+  assert.equal(await stock.first().textContent(), "2");
+  assert.equal(await stock.nth(1).textContent(), "1");
+  assert.equal(await page.locator(".pool-note,.history-line").count(), 0);
+  assert.equal(await page.evaluate(() => window.startInfo[0]), "w-stable");
   await btn("结束本局").click();
   await btn("确认结束").click();
   await btn("继续预览").waitFor();
-  assert.equal(await autoRounds.isChecked(), false);
+  assert.equal(await autoRounds.count(), 0);
   await page.evaluate(() => (window.phase = null));
-  console.log("结算后解除上局出牌保护、进还贡拦截、自动级牌及连续模式通过");
+  console.log("结算后解除上局出牌保护、进还贡拦截、自动级牌及手动重开通过");
   await page.evaluate(() => {
     const host = window.__TAURI_INTERNALS__,
       previous = host.invoke;
@@ -1320,7 +1360,9 @@ try {
   assert(await btn("开始记牌").isDisabled());
   await page.getByText("已核对桌面，尚未出牌").click();
   assert(await btn("开始记牌").isEnabled());
-  console.log("竖窗、缺牌保护、稳定三帧自动开局、级牌、同花顺与已出牌保护通过");
+  console.log(
+    "竖窗、缺牌保护、稳定牌面不自动开局、级牌、同花顺与已出牌保护通过",
+  );
   // 中途接入按已知牌实时试算，重复画面和本家出牌不重复扣。
   await page.reload();
   await page.locator(".setup-panel").waitFor();
@@ -1454,7 +1496,28 @@ try {
   assert.equal(await stock.nth(3).innerText(), "4");
   assert.equal(await stock.nth(10).innerText(), "4");
   assert.equal(await suitCell(3, 3).textContent(), "·");
+  await stock.nth(4).click(minus);
+  const adjusted = await stock.allTextContents();
+  await btn("重置并开始下一局").click();
+  await btn("取消").click();
+  assert.deepEqual(await stock.allTextContents(), adjusted);
+  await btn("重置并开始下一局").click();
+  await btn("确认并开始下一局").click();
+  await btn("取消等待").waitFor();
+  await page.waitForTimeout(700);
+  await page.getByText("108 张 · 两副牌").waitFor();
+  assert.deepEqual(await stock.allTextContents(), deck);
+  assert.equal(await page.locator(".reading-line").count(), 0);
+  await btn("取消等待").click();
+  assert(await btn("开始记牌").isDisabled());
+  await page.locator(".reading-line").first().waitFor();
   await btn("断开").click();
+  assert.deepEqual(await stock.allTextContents(), deck);
+  await btn("打K").click();
+  await btn("重置并开始下一局").click();
+  await btn("确认并开始下一局").click();
+  await page.getByRole("dialog", { name: "手动录入" }).waitFor();
+  await btn("取消").click();
   assert.deepEqual(await stock.allTextContents(), deck);
   console.log("满牌、逐张扣减、实时累计、清桌保留、本家不重扣与断开恢复通过");
   assert.deepEqual(errors, []);

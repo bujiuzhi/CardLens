@@ -8,7 +8,8 @@ nav,
   align-items: center;
   gap: 8px;
 }
-.advanced-link, .advanced-title {
+.advanced-link,
+.advanced-title {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -58,7 +59,9 @@ header nav {
 }
 @media (prefers-reduced-motion: no-preference) {
   .nav-slider:not([data-dragging]) {
-    transition: transform 160ms ease-out, width 160ms ease-out;
+    transition:
+      transform 160ms ease-out,
+      width 160ms ease-out;
   }
 }
 header nav[aria-label] button,
@@ -611,7 +614,7 @@ header nav button[aria-current] {
 }
 .face-row {
   display: grid;
-  grid-template-columns: 34px repeat(13,minmax(0,1fr));
+  grid-template-columns: 34px repeat(13, minmax(0, 1fr));
   align-items: center;
   gap: 5px;
 }
@@ -628,7 +631,7 @@ header nav button[aria-current] {
   box-shadow: none;
   font-weight: 600;
   font-size: 15px;
-  min-height: clamp(36px,5vh,44px);
+  min-height: clamp(36px, 5vh, 44px);
   font-variant-numeric: tabular-nums;
 }
 .hand-editor .red-face {
@@ -691,7 +694,7 @@ header nav button[aria-current] {
 }
 @media (max-width: 759px) {
   .face-row {
-    grid-template-columns: 34px repeat(7,minmax(0,1fr));
+    grid-template-columns: 34px repeat(7, minmax(0, 1fr));
   }
   .face-row small {
     grid-row: span 2;
@@ -909,10 +912,32 @@ dialog input[type="search"] {
 .flushes span.red {
   color: #ffa09e;
 }
-.auto-choice {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.next-round {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 650;
+  min-height: 32px;
+  padding: 6px 12px;
+}
+.next-round.primary:enabled {
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--green) 25%, transparent);
+}
+.pool-note {
+  display: block;
+  color: var(--accent-ink);
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.live-controls .bar:last-child {
+  flex: 1 1 auto;
+}
+@media (max-width: 520px) {
+  .live-controls .bar:last-child {
+    gap: 4px;
+  }
+  .live-controls button {
+    padding-inline: 7px;
+  }
 }
 .float-head .flushes {
   margin: 0 0 0 auto;
@@ -1284,9 +1309,7 @@ dialog input[type="search"] {
     padding-block: 10px;
   }
   .setup-panel:not(:has(.readout)) .levels button,
-  .setup-panel:not(:has(.readout))
-    .hand-heading
-    button:not(.hint-icon) {
+  .setup-panel:not(:has(.readout)) .hand-heading button:not(.hint-icon) {
     min-height: 40px;
   }
   .setup-panel:not(:has(.readout)) .hand-heading {
