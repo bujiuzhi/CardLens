@@ -1,6 +1,6 @@
 // SQLite 只保存经过校验的布局和模板索引，关联目录由内部行号生成。
 use crate::{
-    ledger::RANKS,
+    ledger::parse_label,
     vision::{self, Rect, Template},
 };
 use base64::prelude::*;
@@ -23,7 +23,7 @@ pub struct Profile {
 impl Profile {
     pub fn validate(&self) -> Result<(), String> {
         let [w, h] = self.size;
-        if w > 8192 || h > 8192 || w * h > 24000000 || self.templates.len() > 60 {
+        if w > 8192 || h > 8192 || w * h > 24000000 || self.templates.len() > 120 {
             return Err("配置尺寸或模板数量无效".into());
         }
         let (_, _, a, b) = self.rect.pixels(w, h)?;
@@ -34,7 +34,7 @@ impl Profile {
             region.pixels(a, b)?;
         }
         for t in &self.templates {
-            if !RANKS.contains(&t.label.as_str()) {
+            if parse_label(&t.label).is_none() {
                 return Err("未知牌面".into());
             }
         }
@@ -183,6 +183,7 @@ mod tests {
             size: [1800, 1100],
             regions: [all; 5],
             templates: vec![Template {
+                scope: Default::default(),
                 label: "A".into(),
                 url: format!(
                     "data:image/png;base64,{}",

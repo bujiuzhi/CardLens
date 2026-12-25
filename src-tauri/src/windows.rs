@@ -109,9 +109,9 @@ pub async fn counter(app: AppHandle, op: String, value: Option<i32>) -> Result<(
         }
         "size" => {
             let (a, b) = match value {
-                Some(1) => (642., 186.),
-                Some(2) => (248., 464.),
-                Some(3) => (568., 470.),
+                Some(1) => (642., 280.),
+                Some(2) => (248., 532.),
+                Some(3) => (568., 540.),
                 _ => (642., 140.),
             };
             w.set_size(tauri::LogicalSize::new(a, b))

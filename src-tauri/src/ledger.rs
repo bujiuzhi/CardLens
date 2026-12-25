@@ -4,9 +4,126 @@ use serde::{Deserialize, Serialize};
 pub const RANKS: [&str; 15] = [
     "大王", "小王", "2", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3",
 ];
-pub type Cards = [u8; 15];
-const DECK: Cards = [2, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8];
-const ZERO: Cards = [0; 15];
+// 前 15 项为点数总量，随后按 ♠♥♣♦ 各存 13 项已确认数。旧的 15 项输入仍然有效。
+pub const SUITS: [char; 4] = ['♠', '♥', '♣', '♦'];
+pub fn parse_label(label: &str) -> Option<(usize, Option<usize>)> {
+    let suit = SUITS.iter().position(|&s| label.starts_with(s));
+    let rank = RANKS
+        .iter()
+        .position(|&r| r == suit.map_or(label, |s| &label[SUITS[s].len_utf8()..]))?;
+    (rank >= 2 || suit.is_none()).then_some((rank, suit))
+}
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<u8>", into = "Vec<u8>")]
+pub struct Cards {
+    ranks: [u8; 15],
+    known: [[u8; 13]; 4],
+}
+impl std::ops::Deref for Cards {
+    type Target = [u8; 15];
+    fn deref(&self) -> &Self::Target {
+        &self.ranks
+    }
+}
+impl std::ops::DerefMut for Cards {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.ranks
+    }
+}
+impl From<Cards> for Vec<u8> {
+    fn from(c: Cards) -> Self {
+        c.ranks
+            .into_iter()
+            .chain(c.known.into_iter().flatten())
+            .collect()
+    }
+}
+impl TryFrom<Vec<u8>> for Cards {
+    type Error = String;
+    fn try_from(v: Vec<u8>) -> Result<Self, String> {
+        if !matches!(v.len(), 15 | 67) {
+            return Err("牌面数据长度不正确".into());
+        }
+        let mut c = ZERO;
+        c.ranks.copy_from_slice(&v[..15]);
+        for (s, row) in v[15..].as_chunks::<13>().0.iter().enumerate() {
+            c.known[s].copy_from_slice(row)
+        }
+        c.validate()?;
+        Ok(c)
+    }
+}
+impl Cards {
+    pub fn add_label(&mut self, label: &str) -> Result<(), String> {
+        let (i, s) = parse_label(label).ok_or("牌角标签无效")?;
+        self[i] = self[i].saturating_add(1);
+        if let Some(s) = s {
+            let v = &mut self.known[s][i - 2];
+            *v = v.saturating_add(1)
+        }
+        Ok(())
+    }
+    fn validate(&self) -> Result<(), String> {
+        for i in 2..15 {
+            if self.known.iter().any(|r| r[i - 2] > 2)
+                || self.known.iter().map(|r| r[i - 2] as usize).sum::<usize>() > self[i] as usize
+            {
+                return Err(format!("{} 花色数量不正确", RANKS[i]));
+            }
+        }
+        Ok(())
+    }
+}
+const ZERO: Cards = Cards {
+    ranks: [0; 15],
+    known: [[0; 13]; 4],
+};
+const DECK: Cards = Cards {
+    ranks: [2, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8],
+    ..ZERO
+};
+
+// 逐花色约束初始归属。未知花色的出牌可以消耗任一剩余花色，只展示所有可行分配都保证的数量。
+fn reconcile(
+    initial: Cards,
+    hand: &mut Cards,
+    others: &mut Cards,
+    played: [Cards; 2],
+) -> Result<(), String> {
+    for i in 2..15 {
+        let j = i - 2;
+        let mut lo = [0; 4];
+        let mut hi = [0; 4];
+        let conflict = || format!("{} 的花色与已有记录冲突", RANKS[i]);
+        for s in 0..4 {
+            lo[s] = initial.known[s][j].max(played[0].known[s][j]);
+            hi[s] = 2u8
+                .checked_sub(played[1].known[s][j])
+                .ok_or_else(conflict)?;
+            if lo[s] > hi[s] {
+                return Err(conflict());
+            }
+        }
+        let min = lo.iter().sum::<u8>();
+        let max = hi.iter().sum::<u8>();
+        if !(min..=max).contains(&initial[i]) {
+            return Err(conflict());
+        }
+        for s in 0..4 {
+            let own = lo[s].max(initial[i].saturating_sub(max - hi[s]));
+            let other = 2 - hi[s].min(initial[i] - (min - lo[s]));
+            for (side, cards, start, total) in [
+                (0, &mut *hand, own, initial[i]),
+                (1, &mut *others, other, 8 - initial[i]),
+            ] {
+                let unknown =
+                    total - cards[i] - played[side].known.iter().map(|row| row[j]).sum::<u8>();
+                cards.known[s][j] = start.saturating_sub(played[side].known[s][j] + unknown)
+            }
+        }
+    }
+    Ok(())
+}
 fn count(cards: &Cards) -> u32 {
     cards.iter().map(|&v| v as u32).sum()
 }
@@ -61,10 +178,13 @@ impl Game {
         }
         let mut others = DECK;
         deduct(&mut others, &hand)?;
+        hand.validate()?;
+        let mut own = hand;
+        reconcile(hand, &mut own, &mut others, [ZERO; 2])?;
         Ok(Self {
             level,
             initial: hand,
-            hand,
+            hand: own,
             others,
             left: [27; 4],
             entries: vec![],
@@ -82,6 +202,7 @@ impl Game {
         let mut hand = self.initial;
         let mut others = DECK;
         deduct(&mut others, &hand)?;
+        let mut played = [ZERO; 2];
         let mut left = [27u8; 4];
         for (i, e) in entries.iter().enumerate() {
             let Play { seat, cards } = e.play;
@@ -91,8 +212,19 @@ impl Game {
             }
             deduct(if seat == 0 { &mut hand } else { &mut others }, &cards)
                 .map_err(|msg| format!("第 {} 手：{msg}", i + 1))?;
+            cards.validate()?;
+            for (row, add) in played[usize::from(seat != 0)]
+                .known
+                .iter_mut()
+                .zip(cards.known)
+            {
+                for (v, n) in row.iter_mut().zip(add) {
+                    *v += n
+                }
+            }
             left[seat] -= n as u8;
         }
+        reconcile(self.initial, &mut hand, &mut others, played)?;
         self.hand = hand;
         self.left = left;
         self.others = others;
@@ -174,7 +306,7 @@ impl Game {
         }
         let p = plays[0].clone();
         let old = before[p.seat];
-        if old != ZERO && old.iter().zip(p.cards).all(|(&a, b)| a <= b) {
+        if old != ZERO && old.iter().zip(p.cards.ranks).all(|(&a, b)| a <= b) {
             self.pause("同一出牌区出现补全，请核对上一手，避免重复扣牌");
             return true;
         }
@@ -213,7 +345,7 @@ struct Tracker {
     shown: [Cards; 4],
     candidates: [Option<Cards>; 4],
     baseline: bool,
-    last: Option<(usize, Cards)>,
+    last: Option<(usize, [u8; 15])>,
 }
 impl Tracker {
     fn advance(&mut self, frame: [Cards; 4]) -> Vec<Play> {
@@ -240,17 +372,17 @@ impl Tracker {
                 continue;
             }
             // 同一手牌局部消失不产生新事件。空白后还需其他玩家的出牌证据。
-            if cards.iter().zip(old).all(|(&a, b)| a <= b) {
+            if cards.iter().zip(old.ranks).all(|(&a, b)| a <= b) {
                 continue;
             }
             self.shown[seat] = cards;
-            if self.last == Some((seat, cards)) {
+            if self.last == Some((seat, cards.ranks)) {
                 continue;
             }
             plays.push(Play { seat, cards });
         }
         if plays.len() == 1 {
-            self.last = Some((plays[0].seat, plays[0].cards))
+            self.last = Some((plays[0].seat, plays[0].cards.ranks))
         }
         plays
     }
@@ -259,7 +391,15 @@ impl Tracker {
 mod tests {
     use super::*;
     fn game() -> Game {
-        Game::new([0, 0, 0, 3, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0], 2, true).unwrap()
+        Game::new(
+            Cards {
+                ranks: [0, 0, 0, 3, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0],
+                ..ZERO
+            },
+            2,
+            true,
+        )
+        .unwrap()
     }
     fn play(seat: usize, n: u8) -> Play {
         let mut cards = ZERO;
@@ -351,6 +491,11 @@ mod tests {
             for _ in 0..27 {
                 let index = rest.iter().position(|&v| v > 0).unwrap();
                 rest[index] -= 1;
+                if index >= 2 {
+                    for row in &mut rest.known {
+                        row[index - 2] = row[index - 2].saturating_sub(1)
+                    }
+                }
                 let mut cards = ZERO;
                 cards[index] = 1;
                 g.edit(None, Some(Play { seat, cards }), false).unwrap();
@@ -365,5 +510,49 @@ mod tests {
         assert_eq!(g.left, [0, 0, 0, 27]);
         assert!(g.paused);
         assert!(game().entries.is_empty());
+    }
+    #[test]
+    fn mixed_suit_accounting_and_undo() {
+        let mut hand = game().initial;
+        hand.known[0][1] = 2;
+        hand.known[1][1] = 1;
+        let mut g = Game::new(hand, 2, true).unwrap();
+        assert_eq!(g.others.known.map(|row| row[1]), [0, 1, 2, 2]);
+        let mut p = play(1, 1);
+        p.cards.known[1][1] = 1;
+        g.edit(None, Some(p.clone()), false).unwrap();
+        assert!(g.edit(None, Some(p), false).is_err());
+        assert_eq!(g.left[1], 26);
+        g.edit(None, Some(play(0, 1)), false).unwrap();
+        assert_eq!(g.hand.known.map(|row| row[1]), [1, 0, 0, 0]);
+        g.undo().unwrap();
+        assert_eq!(g.hand, hand);
+        g.undo().unwrap();
+        assert_eq!(g.others.known[1][1], 1);
+    }
+    #[test]
+    fn labels_and_stability() {
+        assert!(parse_label("♣小王").is_none());
+        assert!(parse_label("♥").is_none());
+        assert_eq!(parse_label("♦10"), Some((7, Some(3))));
+        let mut g = game();
+        let mut f = [ZERO; 4];
+        f[1].add_label("♥A").unwrap();
+        for frame in [f, f, [ZERO; 4], [ZERO; 4]] {
+            g.observe(frame);
+        }
+        f[1] = play(1, 1).cards;
+        g.observe(f);
+        g.observe(f);
+        assert_eq!(g.entries.len(), 1);
+        assert_eq!(g.entries[0].play.cards.known[1][1], 1);
+        assert_eq!(
+            serde_json::from_str::<Cards>(&serde_json::to_string(&g.initial.ranks).unwrap())
+                .unwrap(),
+            g.initial
+        );
+        let mut v: Vec<u8> = g.initial.into();
+        v[16] = 3;
+        assert!(Cards::try_from(v).is_err());
     }
 }

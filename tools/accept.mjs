@@ -62,7 +62,30 @@ try {
     };
   });
   await page.goto(server.resolvedUrls.local[0]);
+  mkdirSync("artifacts", { recursive: true });
+  await page.locator(".setup-panel").waitFor();
+  await page.screenshot({ path: "artifacts/开局.png" });
   const btn = (name) => page.getByRole("button", { name, exact: true });
+  // 普通操作不画边框，画布区域与键盘焦点保留独立轮廓。
+  const checkButtons = async (target) => {
+    assert.deepEqual(
+      await target
+        .locator("button:visible:not(.region)")
+        .evaluateAll((items) =>
+          items
+            .filter((b) =>
+              ["Top", "Right", "Bottom", "Left"].some(
+                (side) =>
+                  parseFloat(getComputedStyle(b)["border" + side + "Width"]) >
+                  0,
+              ),
+            )
+            .map((b) => b.textContent),
+        ),
+      [],
+    );
+  };
+  await checkButtons(page);
   await btn("版本更新").click();
   await page.getByText("暂无正式发行版").waitFor();
   assert.equal(checks, 1);
@@ -118,6 +141,11 @@ try {
   );
   await btn("确认").click();
   const region = page.locator(".region").first();
+  assert(
+    await region.evaluate(
+      (el) => parseFloat(getComputedStyle(el).borderWidth) > 0,
+    ),
+  );
   const original = await region.getAttribute("style");
   await region.click();
   await btn("有新版本").click();
@@ -159,6 +187,17 @@ try {
       await page.keyboard.press("ArrowLeft");
     }
   }
+  // 同一牌角同时有旧点数模板和新花色模板，只带入一张方块 A。
+  await btn("＋ 标注牌角").click();
+  await move(102, 264);
+  await page.mouse.down();
+  await move(123, 309);
+  await page.mouse.up();
+  await btn("方块").click();
+  await btn("确认").click();
+  await btn("测试识别").click();
+  await page.locator(".hit").filter({ hasText: "♦A" }).first().waitFor();
+  assert.deepEqual(await page.locator(".hit").allTextContents(), ["♦A", "♦A"]);
   mkdirSync("artifacts", { recursive: true });
   await page.screenshot({ path: "artifacts/模拟识别.png" });
   await page.locator("input[type=file]").setInputFiles({
@@ -177,6 +216,7 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   await btn("有新版本").click();
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await checkButtons(page);
   await page.screenshot({ path: "artifacts/版本更新模拟.png" });
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 900, height: 600 });
@@ -184,6 +224,32 @@ try {
   await btn("核对开局 →").click();
   await btn("带入手牌识别").click();
   await page.getByText("本家手牌　1 / 27").waitFor();
+  await page.locator(".hand-review").getByText("♦A", { exact: true }).waitFor();
+  await btn("添加♠A").click();
+  await btn("添加♠A").click({ button: "right" });
+  await page.getByText("本家手牌　1 / 27").waitFor();
+  await btn("添加♥K").click();
+  await btn("减牌").click();
+  await btn("减少♥K").click();
+  await btn("退出减牌").click();
+  await btn("设置").click();
+  await btn("开局").click();
+  await page.getByText("本家手牌　1 / 27").waitFor();
+  await btn("清空").click();
+  await page.keyboard.press("Escape");
+  await page.getByText("本家手牌　1 / 27").waitFor();
+  await btn("清空").click();
+  await btn("确认清空").click();
+  await page.getByText("本家手牌　0 / 27").waitFor();
+  await btn("带入手牌识别").click();
+  await btn("添加♠A").focus();
+  await page.keyboard.press("Tab");
+  assert(
+    await page
+      .locator("button:focus-visible")
+      .evaluate((b) => getComputedStyle(b).outlineStyle === "solid"),
+  );
+  await checkButtons(page);
   for (const rank of [
     "A",
     "K",
@@ -199,29 +265,64 @@ try {
     "3",
     "2",
   ]) {
-    for (let n = 0; n < 2; n++) await btn("添加" + rank).click();
+    for (let n = 0; n < 2; n++) await btn("添加♠" + rank).click();
   }
   await page.screenshot({ path: "/tmp/cardlens-opening.png" });
+  for (const width of [375, 460, 521, 680, 681, 900]) {
+    await page.setViewportSize({ width, height: 480 });
+    assert(
+      await page
+        .locator(".setup-content")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    assert(
+      await btn("确认并手动记牌").evaluate(
+        (el) => el.getBoundingClientRect().bottom <= innerHeight,
+      ),
+    );
+    if (width === 460)
+      await page.screenshot({ path: "artifacts/小窗开局.png" });
+  }
+  await page.setViewportSize({ width: 900, height: 600 });
   await btn("确认并手动记牌").click();
   const total = async (n) => page.getByText("其余三家 " + n + " 张").waitFor();
   await total(81);
   await btn("补录").click();
   await btn("本家").click();
-  await btn("添加A").click();
+  await btn("方块").click();
+  await btn("添加♦A").click();
   await btn("确认入账").click();
   await total(81);
+  await page
+    .locator(".history-line")
+    .getByText("♦A", { exact: true })
+    .waitFor();
   await btn("补录").click();
-  await btn("添加K").click();
-  await btn("添加K").click();
+  await btn("红桃").click();
+  await btn("添加♥K").click();
+  await btn("添加♥K").click();
+  assert(await btn("添加♥K").isDisabled());
   await btn("确认入账").click();
   await total(79);
   await page.locator(".history-line").first().click();
-  await btn("减少K").click();
+  await btn("红桃").click();
+  await btn("减少♥K").click();
   await btn("确认入账").click();
   await total(80);
   await btn("撤销").click();
   await total(79);
+  await checkButtons(page);
   await page.screenshot({ path: "/tmp/cardlens-playing.png" });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await btn("补录").click();
+  await btn("红桃").click();
+  await checkButtons(page);
+  await page.screenshot({ path: "artifacts/深色补录.png" });
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({
+    colorScheme: "light",
+    reducedMotion: "no-preference",
+  });
   // 用当前 Rust 快照校验悬浮窗布局，跨窗口实时同步另由原生测试覆盖。
   const state = await page.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke("table_state"),
@@ -241,8 +342,14 @@ try {
   assert.equal(await overlay.locator(".balance div").count(), 15);
   await overlay.screenshot({ path: "/tmp/cardlens-counter.png" });
   await overlay.getByText("更多").click();
+  await overlay.getByText("详细").click();
+  await overlay.setViewportSize({ width: 642, height: 280 });
+  await overlay.getByText("♥K×2", { exact: false }).waitFor();
+  await overlay.screenshot({ path: "artifacts/花色悬浮窗.png" });
+  await overlay.getByText("更多").click();
   await overlay.getByText("竖排").click();
-  await overlay.setViewportSize({ width: 248, height: 464 });
+  await overlay.setViewportSize({ width: 248, height: 532 });
+  await checkButtons(overlay);
   await overlay.screenshot({ path: "/tmp/cardlens-vertical.png" });
   assert(
     await overlay.evaluate(() => {
@@ -255,11 +362,25 @@ try {
   await overlay.close();
   await btn("暂停").click();
   await btn("核对后继续").click();
+  await btn("本家余牌 · 26").click();
+  assert.equal(
+    await page
+      .locator(".stock-total td")
+      .evaluateAll((els) => els.reduce((a, b) => a + Number(b.textContent), 0)),
+    26,
+  );
+  await btn("其余三家").click();
+  await btn("补录对家出牌").click();
+  assert.equal(await btn("对家").getAttribute("aria-pressed"), "true");
+  await btn("取消").click();
   await btn("牌局记录").click();
+  await btn("左家").click();
+  assert.equal(await page.locator(".history-line").count(), 1);
+  await btn("全部").click();
   assert.equal(await page.locator(".history-line").count(), 2);
   await btn("设置").click();
   await btn("解除穿透").waitFor();
-  await btn("开始记牌").click();
+  await btn("本局").click();
   for (const width of [681, 680, 460, 900]) {
     await page.setViewportSize({ width, height: 480 });
     assert(

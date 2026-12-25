@@ -23,7 +23,7 @@
     const hits = await invoke("recognize", {
       url,
       regions: Array(5).fill({ x: 0, y: 0, w: 1, h: 1 }),
-      templates: [{ label: "test", url }],
+      templates: [{ label: "A", url }],
     });
     if (hits.length !== 1 || hits[0].score !== 100) throw Error();
     step = 3;
@@ -61,16 +61,19 @@
       const part = document.createElement("canvas");
       part.width = 44 * scale;
       part.height = 48 * scale;
-      part.getContext("2d").drawImage(raw, -190 * scale, -152 * scale);
+      const templates=["♥A","♦A"].map((label,i)=>{
+        part.getContext("2d").drawImage(raw, -(190+46*i) * scale, -152 * scale);
+        return {label,url:part.toDataURL()};
+      });
       const matches = await invoke("recognize", {
         url: raw.src,
         regions: [
           { x: 0.25, y: 0.3, w: 0.5, h: 0.4 },
           ...Array(4).fill({ x: 0, y: 0, w: 0.1, h: 0.1 }),
         ],
-        templates: [{ label: "A", url: part.toDataURL() }],
+        templates,
       });
-      if (matches.length !== 2 || matches.some((m) => m.label !== "A"))
+      if (matches.length !== 2 || matches.some((m,i) => m.label !== templates[i].label))
         throw Error();
       // 独立窗口里的相邻两张 A 属于左家，重复帧只能扣一次。
       step = 6;
@@ -83,7 +86,7 @@
             ? { x: 0.25, y: 0.3, w: 0.5, h: 0.4 }
             : { x: 0, y: 0, w: 0.1, h: 0.1 },
         ),
-        templates: [{ label: "A", url: part.toDataURL() }],
+        templates,
       };
       await invoke("save_profile", { profile });
       const hand = [0, 0, 0, 3, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0];
@@ -128,6 +131,8 @@
       if (
         paused.game.entries.length !== 1 ||
         paused.game.left[1] !== 25 ||
+        paused.game.entries[0].play.cards[29] !== 1 ||
+        paused.game.entries[0].play.cards[55] !== 1 ||
         !paused.game.paused
       )
         throw Error();

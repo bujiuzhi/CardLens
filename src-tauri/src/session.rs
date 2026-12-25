@@ -28,9 +28,20 @@ impl Scanner {
     fn bind(source: String, config: Profile, game: &mut Game) -> Result<Arc<Self>, String> {
         config.validate()?;
         let patterns = vision::compile(&config.templates)?;
-        game.limited = RANKS
+        // 仅有某种花色的模板不能覆盖该点数的其他花色。
+        let labels: std::collections::HashSet<_> = config
+            .templates
             .iter()
-            .any(|&rank| !config.templates.iter().any(|t| t.label == rank));
+            .filter(|t| t.scope != vision::Scope::Hand)
+            .map(|t| t.label.as_str())
+            .collect();
+        game.limited = RANKS.iter().enumerate().any(|(i, &rank)| {
+            !labels.contains(rank)
+                && (i < 2
+                    || crate::ledger::SUITS
+                        .iter()
+                        .any(|s| !labels.contains(format!("{s}{rank}").as_str())))
+        });
         game.live = true;
         Ok(Arc::new(Self {
             source,
@@ -73,14 +84,9 @@ impl Scanner {
                 return Ok(*cards);
             }
         }
-        let mut result = [[0u8; 15]; 4];
+        let mut result = [Cards::default(); 4];
         for hit in vision::detect(&rgb, &p.regions, &self.patterns, 1)? {
-            let idx = RANKS
-                .iter()
-                .position(|&rank| rank == hit.label)
-                .ok_or("牌角标签无效")?;
-            let v = &mut result[hit.region - 1][idx];
-            *v = v.saturating_add(1);
+            result[hit.region - 1].add_label(&hit.label)?;
         }
         *cache = Some((rgb, result));
         Ok(result)

@@ -18,10 +18,12 @@ import "./style.css";
 import {
   Counter,
   Opening,
+  handFrom,
   Running,
   Settings,
   useTable,
   ranks,
+  SuitPicker,
   type Profile,
 } from "./Table";
 
@@ -31,7 +33,18 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function App() {
   const table = useTable();
   const [page, go] = useState(0);
-  const [opening, prepareHand] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [quick, setQuick] = useState("");
+  const [appliedHits, markApplied] = useState<Hit[]>();
+  const [activeName, setActiveName] = useState("");
+  const [sourceSearch, filter] = useState("");
+  const [returnTo, setReturnTo] = useState(0);
+  useEffect(() => {
+    if (isTauri())
+      invoke<string[]>("profiles")
+        .then(setNames)
+        .catch(() => warn("无法加载本机配置，请检查应用数据目录"));
+  }, []);
   const [hand, changeHand] = useState(ranks.map(() => 0));
   const [level, choose] = useState(2);
   const [namesSaved, setNames] = useState<string[]>([]);
@@ -49,7 +62,9 @@ function App() {
   useEffect(() => {
     if (!table.game && table.revision > 0) {
       go(0);
-      prepareHand(false);
+      setManual(true);
+      markApplied(undefined);
+      choose(2);
       changeHand(ranks.map(() => 0));
       show({});
     }
@@ -63,7 +78,10 @@ function App() {
     [templates, save] = useState<Template[]>([]);
   const [edit, setEdit] = useState<Edit>(),
     [draft, change] = useState(full),
-    [label, mark] = useState("A");
+    [rank, mark] = useState("A");
+  const [scope, setScope] = useState<NonNullable<Template["scope"]>>("any");
+  const [suit, pickSuit] = useState("");
+  const label = (ranks.indexOf(rank) >= 2 ? suit : "") + rank;
   const [results, show] = useState<Record<number, Hit[]>>({}),
     [error, warn] = useState("");
   const [busy, work] = useState(""),
@@ -84,7 +102,6 @@ function App() {
     warn("");
     table.notify("");
     go(i);
-    if (i === 0) prepareHand(true);
   }
   async function run(name: string, fn: () => Promise<void>) {
     if (busy) return;
@@ -105,20 +122,18 @@ function App() {
     change(rect);
     setEdit(mode);
   }
-  function cancel() {
+  function cancel(applied = false) {
+    if (pending && !applied) go(returnTo);
     stage(undefined);
     setEdit(undefined);
     warn("");
   }
   function prepare(images: Frame[], s?: Source) {
+    setReturnTo(page);
     go(1);
     setPreset(undefined);
     feedback("");
-    setNames([]);
-    if (isTauri())
-      invoke<string[]>("profiles")
-        .then(setNames)
-        .catch((e) => warn(String(e)));
+
     list([]);
     stage({ frames: images, source: s });
     setReuse(false);
@@ -139,11 +154,14 @@ function App() {
         setFrames(items);
         seek(0);
         bind(pending.source);
-        changeHand(ranks.map(() => 0));
+        // 校准和重新选来源不清除开局草稿。需要替换时由用户确认。
+        setActiveName(preset?.name ?? (reuse ? activeName : ""));
+        setManual(false);
+        setReturnTo(1);
         if (preset) {
           calibrate(preset.regions);
           save(preset.templates);
-          rename(preset.name);
+          rename("");
           setPreset(undefined);
         } else if (!reuse) {
           rename("");
@@ -158,18 +176,19 @@ function App() {
           corner.width < 5 ||
           corner.height < 7
         )
-          throw Error("请只截取点数，宽 5–160、高 7–160 像素");
+          throw Error("请截取完整牌角，宽 5–160、高 7–160 像素");
         await recognize(
           corner.url,
           names.map(() => full),
           [{ url: corner.url, label }],
         );
-        save([...templates, { label, url: corner.url }]);
+        save([...templates, { label, url: corner.url, scope }]);
       } else if (typeof edit === "number") {
         calibrate(regions.map((r, i) => (i === edit ? draft : r)));
       }
       show({});
-      cancel();
+      if (edit !== "table") setActiveName("");
+      cancel(true);
     });
   }
   useEffect(() => {
@@ -233,20 +252,61 @@ function App() {
       }
     });
   }
+  // 只在用户选定来源后取图。先完成尺寸检查和识别，再一次性切换绑定，失败保留旧草稿。
+  function findSource(name = "") {
+    run("查找窗口", async () => {
+      if (!isTauri()) throw Error("请在牌镜桌面应用中选择窗口");
+      const items = await invoke<Source[]>("sources");
+      if (!items.length) throw Error("没有可用窗口，请检查屏幕录制权限");
+      filter("");
+      setQuick(name);
+      list(items);
+    });
+  }
+  async function scanOpening(target: Source, config: Profile) {
+    const picture = await snapshot(target.key, config.rect, config.size);
+    const found = config.templates.length
+      ? await recognize(picture.url, config.regions, config.templates)
+      : [];
+    const next = handFrom(found);
+    binding.current = { rect: config.rect, size: config.size };
+    bind(target);
+    calibrate(config.regions);
+    save(config.templates);
+    setActiveName(config.name);
+    rename("");
+    feedback("");
+    setFrames([picture]);
+    seek(0);
+    show({ 0: found });
+    magnify(1);
+    if (table.game) {
+      go(1);
+      return;
+    }
+    // 重新识别只更新候选结果，已有手牌由用户决定是否替换。
+    if (!hand.some(Boolean) && next.some(Boolean)) {
+      changeHand(next);
+      markApplied(found);
+    }
+    setManual(false);
+    go(0);
+  }
+  function selectSource(s: Source) {
+    run("正在捕获", async () => {
+      list([]);
+      if (quick) {
+        const config = await invoke<Profile>("load_profile", { name: quick });
+        await scanOpening(s, config);
+      } else prepare([await snapshot(s.key)], s);
+    });
+  }
   const actions = (
     <>
       <button
         className="primary"
         disabled={locked}
-        onClick={() =>
-          run("查找窗口", async () => {
-            if (!isTauri())
-              throw Error("窗口采集需要桌面应用，请运行 npm run tauri dev");
-            const items = await invoke<Source[]>("sources");
-            if (!items.length) throw Error("没有可用窗口，请检查权限");
-            list(items);
-          })
-        }
+        onClick={() => findSource()}
       >
         选择窗口或屏幕
       </button>
@@ -260,8 +320,8 @@ function App() {
       <header>
         <img src="/mark.svg" width="32" alt="" />
         <strong>牌镜</strong>
-        <nav>
-          {["开始记牌", "游戏配置", "牌局记录", "设置"].map((name, i) => (
+        <nav aria-label="主导航">
+          {[table.game ? "本局" : "开局", "游戏配置", "设置"].map((name, i) => (
             <button
               key={i}
               disabled={locked}
@@ -293,7 +353,16 @@ function App() {
             });
         }}
       />
-      {error && <div role="alert">{error}</div>}
+      {error && (
+        <div role="alert">
+          {error} <button onClick={() => warn("")}>关闭提示</button>
+        </div>
+      )}
+      {busy && (!frame || page !== 1) && (
+        <div className="working" role="status">
+          {busy}…
+        </div>
+      )}
       {sources.length > 0 && (
         <dialog
           ref={(node) => {
@@ -308,70 +377,125 @@ function App() {
           <p>
             请在当前桌面展开目标窗口。固定屏幕区域请保持单屏，移动后重新框选。
           </p>
-          {sources.map((s) => (
-            <button
-              className="row"
-              key={s.key}
-              disabled={!!busy}
-              onClick={() =>
-                run("正在捕获", async () => {
-                  list([]);
-                  prepare([await snapshot(s.key)], s);
-                })
-              }
-            >
-              {s.name}
-            </button>
-          ))}
+          {quick && (
+            <p>
+              使用 {quick} 读取当前画面。
+              {table.game ? "应用后需核对并继续。" : "确认开局后才会持续采集。"}
+            </p>
+          )}
+          <input
+            autoFocus
+            type="search"
+            aria-label="搜索来源"
+            placeholder="搜索窗口或屏幕"
+            value={sourceSearch}
+            onChange={(e) => filter(e.target.value)}
+          />
+          {!sources.some((s) =>
+            s.name.toLowerCase().includes(sourceSearch.trim().toLowerCase()),
+          ) && <p>找不到匹配的窗口，请展开窗口后重新选择。</p>}
+          {sources
+            .filter((s) =>
+              s.name.toLowerCase().includes(sourceSearch.trim().toLowerCase()),
+            )
+            .map((s) => (
+              <button
+                className="row"
+                key={s.key}
+                disabled={!!busy}
+                onClick={() => selectSource(s)}
+              >
+                {s.name}
+              </button>
+            ))}
         </dialog>
       )}
-      {table.message && (!table.game || page === 1 || page === 3) && (
+      {table.message && (!table.game || page === 1 || page === 2) && (
         <div role="alert">{table.message}</div>
       )}
-      {page === 3 ? (
+      {page === 2 ? (
         <Settings table={table} />
-      ) : page === 2 && !table.game ? (
-        <section className="empty">
-          <h1>暂无牌局记录</h1>
-          <p>仅保留本局出牌，重置或退出后清空。</p>
-          <button onClick={() => navigate(0)}>开始记牌</button>
-        </section>
-      ) : page !== 1 && table.game ? (
-        <Running table={table} records={page === 2} />
-      ) : page === 0 && (opening || frame) ? (
+      ) : page === 0 && table.game ? (
+        <Running table={table} setup={() => navigate(1)} />
+      ) : page === 0 ? (
         <Opening
           table={table}
           source={source?.key}
           profile={profile}
           hits={hits}
+          applied={appliedHits === hits}
+          markApplied={markApplied}
           hand={hand}
           change={changeHand}
           level={level}
           choose={choose}
-          setup={() => navigate(1)}
+          manual={manual}
+          setManual={setManual}
+          busy={locked}
+          tools={
+            <div className="setup-tools">
+              {source && profile ? (
+                <>
+                  <small title={source.name}>已连接 · {source.name}</small>
+                  <button
+                    disabled={locked}
+                    onClick={() =>
+                      run("更新手牌", () =>
+                        scanOpening(source, { ...profile, name: activeName }),
+                      )
+                    }
+                  >
+                    重新识别
+                  </button>
+                </>
+              ) : namesSaved.length ? (
+                <button
+                  className="quick-start"
+                  title={"使用 " + namesSaved[0]}
+                  disabled={locked}
+                  onClick={() => findSource(namesSaved[0])}
+                >
+                  用配置识别 · {namesSaved[0]}
+                </button>
+              ) : (
+                <button disabled={locked} onClick={() => findSource()}>
+                  选择窗口或屏幕
+                </button>
+              )}
+              {frame ? (
+                <button disabled={locked} onClick={() => navigate(1)}>
+                  查看牌桌
+                </button>
+              ) : (
+                <button disabled={locked} onClick={() => file.current?.click()}>
+                  导入截图
+                </button>
+              )}
+            </div>
+          }
         />
       ) : !frame ? (
-        <section className="empty">
-          <div className="cards" aria-hidden="true">
-            <b>
-              10
-              <br />♠
-            </b>
-            <b>
-              A<br />♦
-            </b>
-            <b>
-              K<br />♣
-            </b>
+        <section className="desk">
+          <div className="source-hub">
+            <h1>连接牌桌</h1>
+            <p>选择窗口持续识别，或导入截图校准和回放。画面仅在本机处理。</p>
+            <div className="bar">{actions}</div>
+            <h3>本机配置</h3>
+            {!namesSaved.length && (
+              <p>确认牌桌区域和模板后可保存配置，下次直接选择窗口。</p>
+            )}
+            {namesSaved.map((name) => (
+              <button
+                className="row"
+                key={name}
+                disabled={locked}
+                onClick={() => findSource(name)}
+              >
+                {name}
+                <span>选择来源</span>
+              </button>
+            ))}
           </div>
-          <h1>选择掼蛋牌桌</h1>
-          <p>捕获一个窗口，或按文件名顺序回放连续截图。</p>
-          <div className="bar">{actions}</div>
-          {page === 0 ? (
-            <button onClick={() => prepareHand(true)}>手动开局</button>
-          ) : (
-            <small>{busy || "选择来源后，可套用本机保存的布局与模板"}</small>
-          )}
         </section>
       ) : (
         <div className="workspace">
@@ -385,14 +509,38 @@ function App() {
                 </button>
               </div>
             )}
-            <div className="bar">
+            <div className="bar preview-title">
               <strong>
-                {pending ? "框选牌桌" : source ? "窗口预览" : "截图序列"}
+                {pending ? "框选牌桌" : source ? "窗口快照" : "截图序列"}
               </strong>
               <span>
                 {frame.width} × {frame.height}
               </span>
               <div className="spacer" />
+              {source && !editing && (
+                <button
+                  disabled={locked}
+                  onClick={() =>
+                    run("刷新快照", async () => {
+                      const config = binding.current;
+                      if (!config) return;
+                      const fresh = await snapshot(
+                        source.key,
+                        config.rect,
+                        config.size,
+                      );
+                      const found = templates.length
+                        ? await recognize(fresh.url, regions, templates)
+                        : undefined;
+                      setFrames([fresh]);
+                      seek(0);
+                      show(found ? { 0: found } : {});
+                    })
+                  }
+                >
+                  刷新快照
+                </button>
+              )}
               {[1, 2, 4].map((n) => (
                 <button
                   key={n}
@@ -439,7 +587,7 @@ function App() {
                 )}
               </div>
             </div>
-            <div className="bar">
+            <div className="bar transport">
               {busy ? (
                 <>
                   <span>{busy}</span>
@@ -454,23 +602,35 @@ function App() {
               ) : (
                 <>
                   {source && <button onClick={collect}>连续采集</button>}
+                  {frames.length > 1 && (
+                    <>
+                      <button
+                        disabled={frames.length < 2}
+                        onClick={() => test(true)}
+                      >
+                        回放
+                      </button>
+                      <input
+                        aria-label="帧序号"
+                        type="range"
+                        min={0}
+                        max={frames.length - 1}
+                        value={index}
+                        onChange={(e) => seek(+e.target.value)}
+                      />
+                      <span>
+                        {index + 1} / {frames.length}
+                      </span>
+                    </>
+                  )}
+                  <div className="spacer" />
                   <button
-                    disabled={frames.length < 2}
-                    onClick={() => test(true)}
+                    className="primary"
+                    disabled={locked || !templates.length}
+                    onClick={() => test(false)}
                   >
-                    回放
+                    测试识别
                   </button>
-                  <input
-                    aria-label="帧序号"
-                    type="range"
-                    min={0}
-                    max={frames.length - 1}
-                    value={index}
-                    onChange={(e) => seek(+e.target.value)}
-                  />
-                  <span>
-                    {index + 1} / {frames.length}
-                  </span>
                 </>
               )}
             </div>
@@ -489,7 +649,7 @@ function App() {
                   {edit === "table"
                     ? "保留完整牌桌，排除无关内容。确认后替换当前序列，默认重置区域与模板。"
                     : edit === "corner"
-                      ? "放大画面后，紧贴点数框选，避开花色和相邻牌。"
+                      ? "放大画面后，框住点数和右侧或下方的花色。只框点数时选「未知」。"
                       : "请框住该位置可能出现的所有牌面。"}
                 </p>
                 {edit === "table" && namesSaved.length > 0 && (
@@ -576,23 +736,40 @@ function App() {
                   </div>
                 )}
                 {edit === "corner" && (
-                  <div className="ranks">
-                    {ranks.map((r) => (
-                      <button
-                        key={r}
-                        aria-pressed={label === r}
-                        onClick={() => mark(r)}
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
+                  <>
+                    <div className="bar" aria-label="模板适用范围">
+                      {(["any", "hand", "play"] as const).map((v, i) => (
+                        <button
+                          key={v}
+                          aria-pressed={scope === v}
+                          onClick={() => setScope(v)}
+                        >
+                          {["通用", "手牌", "出牌"][i]}
+                        </button>
+                      ))}
+                    </div>
+                    <SuitPicker value={suit} change={pickSuit} />
+                    <div className="ranks">
+                      {ranks.map((r) => (
+                        <button
+                          key={r}
+                          aria-pressed={rank === r}
+                          onClick={() => {
+                            mark(r);
+                            if (ranks.indexOf(r) < 2) pickSuit("");
+                          }}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                  </>
                 )}
                 <p>
                   选区 {Math.round(frame.width * draft.w)} ×{" "}
                   {Math.round(frame.height * draft.h)} px
                 </p>
-                <div className="bar">
+                <div className="bar edit-footer">
                   <button
                     className="primary"
                     disabled={!!busy}
@@ -600,7 +777,7 @@ function App() {
                   >
                     确认
                   </button>
-                  <button disabled={!!busy} onClick={cancel}>
+                  <button disabled={!!busy} onClick={() => cancel()}>
                     取消
                   </button>
                 </div>
@@ -611,7 +788,7 @@ function App() {
                   (table.game.paused &&
                   source &&
                   profile &&
-                  templates.length ? (
+                  templates.some((t) => t.scope !== "hand") ? (
                     <button
                       className="wide primary"
                       disabled={locked || table.pending}
@@ -628,10 +805,39 @@ function App() {
                     >
                       应用到暂停的牌局
                     </button>
+                  ) : table.game.paused ? (
+                    <p>选择窗口并添加出牌模板后，可应用到本局。</p>
                   ) : (
-                    <p>本局配置保持不变。暂停后可切换到已标注的窗口或屏幕。</p>
+                    <button
+                      className="wide"
+                      disabled={locked || table.pending}
+                      onClick={() => table.send({ kind: "pause" })}
+                    >
+                      暂停本局以更换来源
+                    </button>
                   ))}
-                <h3>识别区域</h3>
+                {activeName && (
+                  <small className="profile-note">配置 · {activeName}</small>
+                )}
+                <h3>
+                  识别区域{" "}
+                  <small role="status">
+                    {hits
+                      ? "匹配 " + hits.length + " 张"
+                      : templates.length
+                        ? "待测试"
+                        : "待标注"}
+                  </small>
+                </h3>
+                {hits && (
+                  <small className="match-note">
+                    {hits.filter((h) => h.region === 0).length} / 27 张手牌 ·
+                    点击区域校准
+                  </small>
+                )}
+                {!templates.length && (
+                  <p>先校准下方区域，再标注牌角。也可在选择来源时套用配置。</p>
+                )}
                 {regions.map((r, i) => (
                   <button
                     className="row"
@@ -651,49 +857,55 @@ function App() {
                   </button>
                 ))}
                 <h3>
-                  牌角模板 <small>{templates.length} / 60</small>
+                  牌角模板 <small>{templates.length} / 120</small>
                 </h3>
                 <div className="chips">
                   {templates.map((t, i) => (
                     <button
                       key={i}
                       disabled={locked}
-                      title={"移除 " + t.label}
+                      title={
+                        "移除 " +
+                        (t.scope === "hand"
+                          ? "手牌"
+                          : t.scope === "play"
+                            ? "出牌"
+                            : "通用") +
+                        " " +
+                        t.label
+                      }
                       onClick={() => {
+                        setActiveName("");
+                        feedback("");
                         save(templates.filter((_, j) => i !== j));
                         show({});
                       }}
                     >
                       <img src={t.url} alt="" />
+                      {t.scope === "hand"
+                        ? "手 "
+                        : t.scope === "play"
+                          ? "出 "
+                          : ""}
                       {t.label} ×
                     </button>
                   ))}
                 </div>
                 <button
                   className="wide"
-                  disabled={locked || templates.length >= 60}
+                  disabled={locked || templates.length >= 120}
                   onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
                 >
                   ＋ 标注牌角
                 </button>
-                <button
-                  className="wide primary"
-                  disabled={locked || !templates.length}
-                  onClick={() => test(false)}
-                >
-                  测试识别
-                </button>
-                <small>
-                  {hits
-                    ? "匹配 " + hits.length + " 张 · 悬停查看匹配分"
-                    : "仅匹配已标注的点数与样式"}
-                </small>
                 <form
                   className="save-profile"
                   onSubmit={(e) => {
                     e.preventDefault();
                     run("保存配置", async () => {
                       await invoke("save_profile", { profile });
+                      setActiveName(profileName.trim());
+                      setNames((old) => [profileName.trim(), ...old]);
                       feedback("已保存 " + profileName.trim());
                       rename("");
                     });

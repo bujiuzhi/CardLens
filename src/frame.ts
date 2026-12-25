@@ -2,7 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Rect } from "./Selection";
 export type Frame = { url: string; width: number; height: number };
 export type Hit = { rect: Rect; label: string; region: number; score: number };
-export type Template = { url: string; label: string };
+export type Template = {
+  url: string;
+  label: string;
+  scope?: "any" | "hand" | "play";
+};
 export const names = [
   "本家手牌",
   "本家出牌",

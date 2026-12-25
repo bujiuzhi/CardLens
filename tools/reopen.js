@@ -8,8 +8,9 @@
     const profile = await invoke("load_profile", { name: names[0] });
     if (
       profile.regions.length !== 5 ||
-      profile.templates.length !== 1 ||
-      profile.templates[0].label !== "A"
+      profile.templates.length !== 2 ||
+      profile.templates[0].label !== "♥A" ||
+      profile.templates[1].label !== "♦A"
     )
       throw Error();
     const full = { x: 0, y: 0, w: 1, h: 1 };
