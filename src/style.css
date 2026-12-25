@@ -1,0 +1,10 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  background: light-dark(#f6f8f7, #101c1a);
+  color: light-dark(#13352f, #edf6f3);
+}
+body { margin: 0; }
+main { display: grid; place-content: center; justify-items: center; min-height: 100vh; text-align: center; }
+h1 { margin: 18px 0 8px; font-size: 26px; }
+p { margin: 0; opacity: 0.74; font-size: 14px; }
