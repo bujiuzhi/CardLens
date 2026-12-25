@@ -94,14 +94,14 @@ function App() {
   }, []);
   // 下一局是一次性请求。重建预览组件和采集循环，丢弃上一局尚未返回的画面。
   const [generation, bump] = useState(0);
-  const [nextHand, awaitDeal] = useState<number[]>();
+  const [previousHand, setPreviousHand] = useState<number[]>();
   const [enterHand, enter] = useState(false);
   const restart = useRef<number[] | undefined>(undefined);
   function resetRound(previous?: number[]) {
     const live = !!previous && !!source && frames.length === 1 && !manual;
     bump((n) => n + 1);
     watch(live);
-    awaitDeal(live ? previous : undefined);
+    setPreviousHand(live ? previous : undefined);
     enter(!!previous && !live);
     table.notify("");
     autoHand.current = true;
@@ -118,7 +118,9 @@ function App() {
     show({});
   }
   useEffect(() => {
-    if (!table.game && table.revision > 0) {
+    // 正式记牌接管采集时关闭预览，避免普通结束后短暂重启并写回旧牌。
+    if (table.game) watch(false);
+    else if (table.revision > 0) {
       go("cards");
       resetRound(restart.current);
       restart.current = undefined;
@@ -217,8 +219,9 @@ function App() {
         }
         const blocked = cues?.settled || !!cues?.exchange;
         const dealt = found.filter((h) => h.region === 0).length;
-        if (!blocked && between && dealt >= 20) between = false;
-        if (!blocked && !between && !nextHand) {
+        // 预览不依赖开局条件。有牌就展示，即使中途连接或错过了完整发牌。
+        if (!blocked && found.length) between = false;
+        if (!blocked && !between) {
           setReadings((old) => recordFrame(found, old));
           if (found.some((h) => h.region !== 0)) setSeenPlay(true);
         }
@@ -235,27 +238,13 @@ function App() {
                   : "",
         );
         if (page === "cards" && autoHand.current) {
-          // 等待新局时，旧桌出牌和未发齐的残手都不能写回已清空的数据。
-          const freshHand = handFrom(found);
-          if (
-            nextHand &&
-            (blocked ||
-              dealt !== 27 ||
-              found.some((h) => h.region !== 0) ||
-              freshHand.every((v, i) => v === (nextHand[i] ?? 0)))
-          ) {
-            show({});
-            changeHand(ranks.map(() => 0));
-            markApplied(undefined);
-            return;
-          }
-          changeHand(freshHand);
+          changeHand(handFrom(found));
           markApplied(found);
         }
       } catch (e) {
         if (!cancelled) {
           watch(false);
-          awaitDeal(undefined);
+          setPreviousHand(undefined);
           setPreviewError(String(e));
         }
       } finally {
@@ -268,15 +257,15 @@ function App() {
           );
       }
     };
-    timer = window.setTimeout(tick, 250);
+    timer = window.setTimeout(tick, 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [preview, source, regions, templates, page, generation, nextHand]);
+  }, [preview, source, regions, templates, page, generation]);
   function navigate(i: Page) {
     if (i !== "cards") {
-      awaitDeal(undefined);
+      setPreviousHand(undefined);
       enter(false);
     }
     warn("");
@@ -387,7 +376,7 @@ function App() {
     };
     setFrames(items);
     seek(0);
-    awaitDeal(undefined);
+    setPreviousHand(undefined);
     bind(target);
     setAdjustments({});
     setReadings(target ? recordFrame(found) : undefined);
@@ -737,7 +726,7 @@ function App() {
         disabled={locked}
         onClick={() => {
           setPreviewError("");
-          awaitDeal(undefined);
+          setPreviousHand(undefined);
           watch(!watching);
         }}
       >
@@ -748,7 +737,7 @@ function App() {
         onClick={() => {
           watch(false);
           autoHand.current = false;
-          awaitDeal(undefined);
+          setPreviousHand(undefined);
           bind(undefined);
           setSeenPlay(false);
           setReadings(undefined);
@@ -846,10 +835,10 @@ function App() {
         <Opening
           key={generation}
           resetRound={() => resetRound(hand)}
-          nextHand={nextHand}
+          previousHand={previousHand}
           enterHand={enterHand}
           cancelNext={() => {
-            awaitDeal(undefined);
+            setPreviousHand(undefined);
             enter(false);
           }}
           adjustments={adjustments}
@@ -865,7 +854,7 @@ function App() {
           markApplied={markApplied}
           hand={hand}
           change={(v) => {
-            awaitDeal(undefined);
+            setPreviousHand(undefined);
             autoHand.current = false;
             changeHand(v);
           }}
@@ -877,7 +866,7 @@ function App() {
           }}
           manual={manual}
           setManual={(v) => {
-            awaitDeal(undefined);
+            setPreviousHand(undefined);
             setManual(v);
             if (v) watch(false);
           }}

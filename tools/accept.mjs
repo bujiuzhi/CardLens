@@ -1317,9 +1317,11 @@ try {
   await btn("确认并开始下一局").click();
   await page.waitForFunction(() => window.samples >= 6);
   assert.equal(await page.evaluate(() => window.startInfo), null);
-  await btn("取消等待").waitFor();
-  assert.deepEqual(await stock.allTextContents(), deck);
-  await page.getByText("本家手牌　0 / 27").waitFor();
+  // 同一副牌仍应实时预览，但不能自动建第二份正式账。
+  assert.equal(await btn("取消等待").count(), 0);
+  await page.getByText("81 张 · 预览").waitFor();
+  await page.getByText("本家手牌　27 / 27").waitFor();
+  assert.equal(await page.locator(".pool-note,.history-line").count(), 0);
   await page.evaluate(() => (window.freshHand = true));
   await total(81);
   assert.equal(await stock.first().textContent(), "2");
@@ -1503,14 +1505,13 @@ try {
   assert.deepEqual(await stock.allTextContents(), adjusted);
   await btn("重置并开始下一局").click();
   await btn("确认并开始下一局").click();
-  await btn("取消等待").waitFor();
-  await page.waitForTimeout(700);
-  await page.getByText("108 张 · 两副牌").waitFor();
-  assert.deepEqual(await stock.allTextContents(), deck);
-  assert.equal(await page.locator(".reading-line").count(), 0);
-  await btn("取消等待").click();
-  assert(await btn("开始记牌").isDisabled());
+  // 不等发齐 27 张。只看到对家出牌也要扣，清掉上局微调与历史。
+  await page.getByText("103 张 · 估算").waitFor();
   await page.locator(".reading-line").first().waitFor();
+  assert.equal(await page.locator(".reading-line").count(), 1);
+  assert.equal(await page.locator(".pool-note").count(), 0);
+  assert.equal(await btn("取消等待").count(), 0);
+  assert(await btn("开始记牌").isDisabled());
   await btn("断开").click();
   assert.deepEqual(await stock.allTextContents(), deck);
   await btn("打K").click();

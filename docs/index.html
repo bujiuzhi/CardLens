@@ -19,7 +19,7 @@
         <span>CardLens</span></a
       >
       <nav aria-label="主导航">
-        <a href="#tour">功能演示</a><a href="#help">常见问题</a>
+        <a href="#tour">使用教程</a><a href="#help">常见问题</a>
         <a href="https://github.com/bujiuzhi/CardLens">GitHub ↗</a>
       </nav>
     </header>
@@ -29,7 +29,7 @@
           <div class="copy">
             <h1 id="title">掼蛋余牌，<br /><em>一眼看清。</em></h1>
             <p>
-              选窗口或框选牌桌，牌镜在本机识别手牌和出牌。悬浮窗随出牌更新，随时查看其余三家合计还剩哪些牌。
+              选择游戏窗口，实时查看其余三家合计还剩哪些牌。点数、花色随出牌更新，识别在本机完成。
             </p>
             <div class="downloads">
               <a
@@ -106,45 +106,35 @@
         </section>
       </div>
       <section id="tour" class="wrap">
-        <h2>从选窗到下一局</h2>
+        <h2>使用教程</h2>
         <p class="caption">
-          点击步骤切换画面，点击图片放大。以下为模拟牌局的客户端截图。
+          先选窗口，换局时点「重置并开始下一局」。点击步骤查看示例，图片可放大。
         </p>
         <div class="steps">
           <div class="choices">
             <button aria-pressed="true" aria-controls="screen">
               <strong>选窗口</strong>
-              <span
-                >选择掼蛋窗口，或在桌面框选完整牌桌。微信掼蛋经典场可直接识别，无需手动标注。</span
-              >
+              <span>优先点「选择窗口」→「掼蛋」。找不到窗口？点「框选牌桌」，像截图一样在桌面框住整张牌桌，保留左上角级牌。</span>
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>重置开局</strong>
+              <span>发牌前点「重置并开始下一局」并确认。清空上局记录，保留窗口，立即识别。已在记牌时无需再重置。</span>
             </button>
             <button aria-pressed="false" aria-controls="screen">
               <strong>核手牌</strong>
-              <span
-                >进还贡后，核对本局级牌和 27
-                张手牌。左键加一，右键减一。也可以全程手动录入。</span
-              >
+              <span>进还贡后核对级牌和 27 张手牌。若仍在预览，点「开始记牌」。中途接入可直接看估算，只计算看见的牌。</span>
             </button>
             <button aria-pressed="false" aria-controls="screen">
               <strong>查余牌</strong>
-              <span
-                >三家含对家。开局共 81 张，三家各出一对后剩 75
-                张。高亮列是级牌，问号表示花色待确认。</span
-              >
+              <span>其余三家包括对家。开局共 81 张，三家各出一对后剩 75 张。高亮列是级牌，问号表示花色待确认。</span>
             </button>
             <button aria-pressed="false" aria-controls="screen">
               <strong>改记录</strong>
-              <span
-                >点出牌记录核对点数、花色和座位。漏记时，点对应座位补录。</span
-              >
+              <span>记错了，点对应出牌记录修改点数和花色。漏记了，点座位补录。本家出牌不会重复扣减。</span>
             </button>
             <button aria-pressed="false" aria-controls="screen">
               <strong>调余牌</strong>
-              <span>左键加一，右键减一。这里减去一张红桃 A，主窗和悬浮窗同步显示 74 张。</span>
-            </button>
-            <button aria-pressed="false" aria-controls="screen">
-              <strong>下一局</strong>
-              <span>确认重置后恢复 108 张。已选窗口时等待新手牌，纯手动时打开录入界面。</span>
+              <span>左键加一，右键减一。这里减去一张红桃 A，主窗与悬浮窗同步显示 74 张。打完不再继续，点「结束本局」。</span>
             </button>
           </div>
           <a id="screen" href="site/window.png" target="_blank" rel="noopener">
@@ -180,10 +170,12 @@
           <details>
             <summary>能直接自动识别微信掼蛋吗？</summary>
             <p>
-              微信掼蛋经典场支持免标注识别。请保持牌桌完整可见，每局手动开始和结束。
-              确认结束后恢复 108 张。点「重置并开始下一局」可复用已选窗口，等待新手牌。换皮肤、遮挡或中途接入可能导致漏记，可在「设置
-              → 高级识别」校准区域和模板。
+              微信掼蛋经典场无需标注。选窗或框选后会持续识别，粘贴的静态截图只识别一次。重置后，识别到不同于上局的完整新手牌、级牌稳定且未见出牌时，会自动开始本局记牌。每次换局都要重新确认。
             </p>
+          </details>
+          <details>
+            <summary>为什么余牌显示「估算」？</summary>
+            <p>手牌还没发齐或已有玩家出牌时，牌镜会先按看到的牌计算，无法补回接入前的出牌。请保持牌桌完整可见，固定区域截图后移动了游戏窗口需重新框选。示例使用模拟牌局。</p>
           </details>
           <details>
             <summary>牌局画面会上传吗？</summary>

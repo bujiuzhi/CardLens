@@ -1,10 +1,10 @@
 const shots = [
   ["window", "从窗口列表选择掼蛋"],
+  ["next", "确认重置并开始下一局"],
   ["open", "按花色核对进还贡后的 27 张手牌"],
   ["play", "三家各出一对后合计还剩 75 张"],
   ["edit", "核对左家打出的黑桃 K 和梅花 K"],
   ["adjust", "手动减去一张红桃 A，三家余牌更新为 74 张"],
-  ["next", "确认重置并开始下一局"],
 ];
 const buttons = document.querySelectorAll(".choices button");
 const screenLink = document.querySelector("#screen");

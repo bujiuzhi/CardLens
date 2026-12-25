@@ -41,11 +41,11 @@ try {
     for (const id of ["#mac", "#win", "#version"])
       await page.locator(id).click({ trial: true });
     for (const name of [
+      "重置开局",
       "核手牌",
       "查余牌",
       "改记录",
       "调余牌",
-      "下一局",
       "选窗口",
     ]) {
       const button = page.getByRole("button", { name: new RegExp("^" + name) });

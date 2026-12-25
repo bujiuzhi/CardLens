@@ -38,7 +38,15 @@ try {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (cmd, args) => {
-        if (cmd === "profiles") return [];
+        if (cmd === "profiles" || cmd === "recognize") return [];
+        if (cmd === "snapshot") {
+          const canvas = document.createElement("canvas");
+          canvas.width = 1800;
+          canvas.height = 1100;
+          return canvas.toDataURL();
+        }
+        if (cmd === "preview_table")
+          return [await window.__TAURI_INTERNALS__.invoke("snapshot"), [], null];
         if (cmd === "sources")
           return [
             { key: "w-demo", name: "掼蛋" },
@@ -64,7 +72,12 @@ try {
   await click("选择窗口");
   await page.getByRole("button", { name: "掼蛋", exact: true }).hover();
   await shot("window");
-  await page.keyboard.press("Escape");
+  await click("掼蛋");
+  await click("重置并开始下一局");
+  await page.getByText(/保留牌桌，立即识别当前牌面/).waitFor();
+  await shot("next");
+  await click("取消");
+  await click("断开");
   await click("手动录入");
   for (const [suit, ranks] of [
     ["♠", "2 A A Q 10 7 4"],
@@ -108,9 +121,6 @@ try {
   await page.getByText("其余三家 74 张").waitFor();
   await page.getByText(/余牌微调.*♥A-1/).waitFor();
   await shot("adjust");
-  await click("重置并开始下一局");
-  await page.getByRole("dialog", { name: "重置并开始下一局" }).waitFor();
-  await shot("next");
   const overlay = await context.newPage();
   await overlay.setViewportSize({ width: 642, height: 140 });
   await overlay.goto(url + "?counter");

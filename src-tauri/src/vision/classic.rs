@@ -74,13 +74,29 @@ impl Ink {
         }
         None
     }
+    // 叠放的 Q 尾部被下一张截短。上半部中空，下部有跨过中线的斜笔。
+    fn hand_q(&self, unit: f32) -> bool {
+        let [_, high, mid, low, base] = self.cells;
+        (59.0..74.0).contains(&(self.h as f32 / unit))
+            && (0.60..0.79).contains(&self.ratio())
+            && high[1] < 0.18
+            && mid[1] < 0.24
+            && high[2] > 0.44
+            && mid[2] > 0.48
+            && low[0] > 0.53
+            && low[1] > 0.36
+            && low[2] > 0.42
+            && base[1] > 0.30
+            && base[2] > 0.39
+    }
     fn suit(&self) -> Option<&'static str> {
         // 经典场用红色空心星标记红桃级牌。按实体花色记账，不能按代用点数扣牌。
         if self.red
             && (0.99..1.17).contains(&self.ratio())
             && (0.15..0.32).contains(&self.density)
             && self.cells[2][1] < 0.25
-            && self.cells[4][1] > 0.25
+            // 缩小后空心星底边只有一两行像素，保留两角和空心约束。
+            && (self.cells[4][1] > 0.25 || (self.w<=22 && self.cells[4][1]>0.18 && self.cells[4][0]>0.2 && self.cells[4][2]>0.2))
             && self.cells[0][0] + self.cells[0][2] < 0.33
         {
             return Some("♥");
@@ -216,6 +232,43 @@ fn components(img: &RgbImage, area: Rect, unit: f32, dim: bool) -> Result<Vec<In
     Ok(out)
 }
 
+// 右家单张的小花色会被灰色出牌按钮挡住。从同张牌大图案的上尖角
+// 核对红方块。只取出牌区内部像素，避免裁剪或缓存变化影响判断。
+fn covered_diamond(img: &RgbImage, zone: Rect, rank: &Ink, unit: f32) -> bool {
+    if !rank.red {
+        return false;
+    }
+    let sample = |dx: f32, dy: f32| {
+        let x = (rank.cx() + dx * unit).round() as u32;
+        let y = (rank.cy() + dy * unit).round() as u32;
+        if x as f64 >= (zone.x + zone.w) * img.width() as f64
+            || y as f64 >= (zone.y + zone.h) * img.height() as f64
+        {
+            return None;
+        }
+        img.get_pixel_checked(x, y).map(|p| p.0)
+    };
+    if !sample(0., 47.).is_some_and(|[r, g, b]| {
+        (110..205).contains(&r) && r.abs_diff(g) < 15 && r.abs_diff(b) < 15
+    }) {
+        return false;
+    }
+    let red = |x, y| {
+        sample(x, y)
+            .is_some_and(|[r, g, b]| r > 110 && g < 108 && b < 115 && r.saturating_sub(g) > 60)
+    };
+    // 尖角两侧近似 45 度。要求上窄下宽且外围是亮色牌底。
+    [-3., 0., 3.].into_iter().any(|shift| {
+        let x = 59. + shift;
+        red(x, 57.)
+            && red(x - 9., 68.)
+            && red(x + 9., 68.)
+            && [-14., 14.]
+                .into_iter()
+                .all(|d| sample(x + d, 57.).is_some_and(|[r, g, b]| r > 180 && g > 165 && b > 160))
+    })
+}
+
 pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hit>, String> {
     let (w, h) = (img.width() as f32, img.height() as f32);
     if w < 540. || h < 270. {
@@ -273,7 +326,8 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                 }
                 // 结算时未打出的余牌会缩小后亮出，避免与最后一手同时入账。
                 // 按 1800 宽归一化，常规出牌点数高约 46–52，缩小的余牌约 41。
-                if !(if hand { 44.0..64.0 } else { 44.0..57.0 }).contains(&height) {
+                let hand_q = hand && a.hand_q(unit);
+                if !hand_q && !(if hand { 44.0..66.0 } else { 44.0..57.0 }).contains(&height) {
                     continue;
                 }
                 let ten = parts.iter().find(|p| {
@@ -284,7 +338,13 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                         && ((a.x as f32 - p.x as f32) / unit - 16.).abs() < 5.
                         && a.ratio() < 0.64
                 });
-                let Some(rank) = (if ten.is_some() { Some("10") } else { a.rank() }) else {
+                let Some(rank) = (if hand_q {
+                    Some("Q")
+                } else if ten.is_some() {
+                    Some("10")
+                } else {
+                    a.rank()
+                }) else {
                     continue;
                 };
                 let left = ten.unwrap_or(a);
@@ -311,6 +371,13 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                         }
                     }
                 }
+                if region == 4
+                    && hits.len() == prior
+                    && ten.is_none()
+                    && covered_diamond(img, *zone, a, unit)
+                {
+                    emit(&mut hits, format!("♦{rank}"), a, a);
+                }
                 // 左家的花色会被橙色“不出”遮住。只接受紧靠已确认牌角、同一行
                 // 且花色位置确实被按钮覆盖的点数，不能把孤立文字记成牌。
                 if region == 2
@@ -331,6 +398,24 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
                     }
                 }
             }
+            // 顶端牌角被倒计时或操作按钮遮住时，必须有同列紧邻的 Q 作证。
+            // 两轮阈值都找不到花色才补点数，不把红色直接猜成某一种花色。
+            if hand && dim {
+                for a in parts.iter().filter(|p| p.hand_q(unit)) {
+                    let near = |hit: &Hit, step: f32| {
+                        hit.region == region
+                            && (hit.rect.x as f32 * w - a.x as f32).abs() < 6. * unit
+                            && ((hit.rect.y as f32 * h - a.y as f32) / unit - step).abs() < 6.
+                    };
+                    if !hits.iter().any(|hit| near(hit, 0.))
+                        && hits
+                            .iter()
+                            .any(|hit| near(hit, 70.) && hit.label.ends_with('Q'))
+                    {
+                        emit(&mut hits, "Q".into(), a, a);
+                    }
+                }
+            }
             if !hand && hits.len() > start {
                 break;
             }
@@ -342,6 +427,67 @@ pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stacked_q_needs_an_open_center_and_tail() {
+        let mut glyph = Ink {
+            x: 0,
+            y: 0,
+            w: 45,
+            h: 63,
+            red: false,
+            density: 0.5,
+            shoulder: 0.,
+            cells: [
+                [0.4, 0.3, 0.4],
+                [0.6, 0., 0.7],
+                [0.6, 0., 0.7],
+                [0.8, 0.7, 0.7],
+                [0.5, 0.6, 0.5],
+            ],
+        };
+        assert!(glyph.hand_q(1.));
+        glyph.cells[3][1] = 0.;
+        assert!(!glyph.hand_q(1.));
+        glyph.cells[3][1] = 0.7;
+        glyph.cells[2][1] = 0.7;
+        assert!(!glyph.hand_q(1.));
+    }
+    #[test]
+    fn right_diamond_requires_gray_cover_and_visible_point() {
+        use image::Rgb;
+        let mut frame = RgbImage::from_pixel(150, 140, Rgb([240, 240, 240]));
+        let zone = Rect {
+            x: 0.,
+            y: 0.,
+            w: 1.,
+            h: 1.,
+        };
+        let rank = Ink {
+            x: 5,
+            y: 5,
+            w: 30,
+            h: 50,
+            red: true,
+            density: 0.5,
+            shoulder: 0.,
+            cells: [[0.; 3]; 5],
+        };
+        for y in 82..112 {
+            for x in 45u32..112 {
+                if x.abs_diff(79) <= y - 82 {
+                    frame.put_pixel(x, y, Rgb([160, 40, 30]));
+                }
+            }
+        }
+        assert!(!covered_diamond(&frame, zone, &rank, 1.));
+        frame.put_pixel(20, 77, Rgb([150, 150, 150]));
+        assert!(covered_diamond(&frame, zone, &rank, 1.));
+        assert!(!covered_diamond(&frame, Rect { w: 0.5, ..zone }, &rank, 1.));
+        for x in 45..112 {
+            frame.put_pixel(x, 87, Rgb([160, 40, 30]));
+        }
+        assert!(!covered_diamond(&frame, zone, &rank, 1.));
+    }
     #[test]
     fn only_red_hollow_star_means_heart() {
         let mut mark = Ink {

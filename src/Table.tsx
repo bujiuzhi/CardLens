@@ -714,7 +714,7 @@ export function Opening({
   seenPlay,
   phase,
   resetRound,
-  nextHand,
+  previousHand,
   cancelNext,
   enterHand,
   profile,
@@ -738,7 +738,7 @@ export function Opening({
   seenPlay: boolean;
   phase: string;
   resetRound: () => void;
-  nextHand?: number[];
+  previousHand?: number[];
   cancelNext: () => void;
   enterHand: boolean;
   profile?: Profile;
@@ -786,7 +786,7 @@ export function Opening({
   const [editingHand, editHand] = useState(enterHand);
 
   const complete = count === 27 && invalid === -1;
-  const needsReview = !nextHand && (!!observed || seenPlay);
+  const needsReview = !!observed || seenPlay;
   const precise = complete && !phase && (!needsReview || checked);
   const partial = !!source && !precise;
   const estimate = !precise && source && readings;
@@ -828,7 +828,8 @@ export function Opening({
   const stable = useRef({ key: "", count: 0 });
   useEffect(() => {
     if (
-      !nextHand ||
+      !previousHand ||
+      hand.every((v, i) => v === (previousHand[i] ?? 0)) ||
       !applied ||
       !complete ||
       phase ||
@@ -848,11 +849,10 @@ export function Opening({
       count: key === stable.current.key ? stable.current.count + 1 : 1,
     };
     if (stable.current.count === 3) void start();
-  }, [hits, nextHand]);
+  }, [hits, previousHand]);
   const problem =
     phase ||
     (conflict && "牌数对不上，请核对手牌和微调") ||
-    (nextHand && (complete ? "正在确认新手牌" : "等待新一局发牌")) ||
     (scan && needsReview && !checked && complete
       ? "请核对出牌区后继续"
       : invalid !== -1
@@ -894,19 +894,13 @@ export function Opening({
                     : "两副牌"}
             </span>
             <Hint text="左键加一，右键减一。两副牌共 108 张，减去本家手牌和其余三家已出的牌。本家出牌不重复扣。中途接入只能扣除看到的牌，问号表示花色待确认。" />
-            {nextHand ? (
-              <button className="next-round" onClick={cancelNext}>
-                取消等待
-              </button>
-            ) : (
-              <button
-                className="primary next-round"
-                disabled={!canReset || busy || table.pending}
-                onClick={() => askReset(true)}
-              >
-                重置并开始下一局
-              </button>
-            )}
+            <button
+              className="primary next-round"
+              disabled={!canReset || busy || table.pending}
+              onClick={() => askReset(true)}
+            >
+              重置并开始下一局
+            </button>
           </div>
           <Stock
             cards={balance}
@@ -946,7 +940,7 @@ export function Opening({
           </div>
           <div className="hand-heading">
             <h3 aria-live="polite">本家手牌　{count} / 27</h3>
-            <Hint text="录入时暂时停止采集，取消后恢复。修改并完成后会暂停预览。" />
+            <Hint text="录入时暂时停止采集，取消后恢复。修改后保留手牌，继续识别三家出牌。" />
             <progress
               value={Math.min(count, 27)}
               max="27"
@@ -963,16 +957,13 @@ export function Opening({
             >
               {count ? "核对手牌" : "手动录入"}
             </button>
-            {hits &&
-              !nextHand &&
-              !applied &&
-              hits.some((h) => h.region === 0) && (
-                <button disabled={busy} onClick={() => replace(handFrom(hits))}>
-                  {count
-                    ? "替换为识别结果 · " + sum(handFrom(hits)) + " 张"
-                    : "带入手牌识别"}
-                </button>
-              )}
+            {hits && !applied && hits.some((h) => h.region === 0) && (
+              <button disabled={busy} onClick={() => replace(handFrom(hits))}>
+                {count
+                  ? "替换为识别结果 · " + sum(handFrom(hits)) + " 张"
+                  : "带入手牌识别"}
+              </button>
+            )}
           </div>
         </div>
         {source && <Readout readings={readings} />}
@@ -1359,7 +1350,7 @@ function NextRound({
     <Modal title="重置并开始下一局" close={close}>
       <p>
         清空本局手牌、出牌记录和微调，恢复 108 张。
-        {live ? "保留牌桌，新手牌稳定后开始记牌。" : "接下来录入新手牌。"}
+        {live ? "保留牌桌，立即识别当前牌面。" : "接下来录入新手牌。"}
       </p>
       <button className="primary" onClick={begin}>
         确认并开始下一局
