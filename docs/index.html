@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>牌镜 CardLens · 四人掼蛋记牌工具</title>
+    <meta
+      name="description"
+      content="牌镜是 macOS 和 Windows 上的四人掼蛋记牌工具。手动录牌或在本机配置画面识别，用悬浮窗查看三家余牌、点数与花色。"
+    />
+    <link rel="icon" href="site/mark.svg" />
+    <link rel="stylesheet" href="site/style.css" />
+    <script defer src="site/site.js"></script>
+  </head>
+  <body id="top">
+    <header class="wrap">
+      <a class="brand" href="#top"
+        ><img src="site/mark.svg" alt="" width="38" height="38" />牌镜
+        <span>CardLens</span></a
+      >
+      <nav aria-label="主导航">
+        <a href="#tour">功能演示</a><a href="#help">常见问题</a>
+        <a href="https://github.com/bujiuzhi/CardLens">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <section class="hero wrap" aria-labelledby="title">
+          <div class="copy">
+            <h1 id="title">掼蛋余牌，<br /><em>一眼看清。</em></h1>
+            <p>
+              手动录牌，或用本地模板识别牌面。悬浮窗随出牌更新，随时查看其余三家还剩哪些点数和花色。
+            </p>
+            <div class="downloads">
+              <a
+                id="mac"
+                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.1/CardLens_0.1.1_aarch64.dmg"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path
+                    d="M16.8 1c.1 2.6-2 5.2-4.6 5.1C12 3.8 14.1 1.3 16.8 1ZM20.6 8.1c-3.6 2.3-3.2 7.2.8 8.7-1 2.7-3.1 6.2-5.1 6.2-1.4 0-2.2-1-4.1-1-1.8 0-2.8 1-4.1 1C5 23 2.4 16.7 2.4 12.9c0-4 2.6-6.6 5.8-6.6 1.6 0 3 1.1 4 1.1 1.1 0 2.5-1.2 4.5-1.2 1.4 0 2.9.6 3.9 1.9Z"
+                  />
+                </svg>
+                <span>下载 macOS<small>Apple 芯片 · DMG</small></span>
+              </a>
+              <a
+                id="win"
+                href="https://github.com/bujiuzhi/CardLens/releases/download/v0.1.1/CardLens-windows-x86_64.exe"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path
+                    d="M1 4l9-1.3v8.5H1zm10.5-1.5L23 1v10.2H11.5zM1 12.7h9v8.5L1 20zm10.5 0H23V23l-11.5-1.6z"
+                  />
+                </svg>
+                <span>下载 Windows<small>x64 · EXE</small></span>
+              </a>
+            </div>
+            <div class="meta">
+              <a
+                id="version"
+                href="https://github.com/bujiuzhi/CardLens/releases/tag/v0.1.1"
+                >v0.1.1 发行说明 ↗</a
+              ><a href="#install">首次安装说明 ↓</a>
+            </div>
+          </div>
+          <div class="art" aria-hidden="true">
+            <svg width="0" height="0" style="position: absolute">
+              <defs>
+                <path
+                  id="heart"
+                  d="M50 93C42 83 3 58 3 31 3 5 34-4 50 20 66-4 97 5 97 31 97 58 58 83 50 93Z"
+                />
+                <path
+                  id="club"
+                  d="M42 72C20 96-10 67 9 45Q16 37 31 39C14-7 86-7 69 39Q84 37 91 45C110 67 80 96 58 72Q59 86 70 95H30Q41 86 42 72Z"
+                />
+                <path
+                  id="spade"
+                  d="M50 3C41 16 4 35 4 57 4 82 31 88 44 71Q43 85 31 96H69Q57 85 56 71C69 88 96 82 96 57 96 35 59 16 50 3Z"
+                />
+              </defs>
+            </svg>
+            <div class="card left">
+              A<svg viewBox="0 0 100 100"><use href="#club" /></svg
+              ><svg viewBox="0 0 100 100"><use href="#club" /></svg>
+            </div>
+            <div class="card right">
+              A<svg viewBox="0 0 100 100"><use href="#heart" /></svg
+              ><svg viewBox="0 0 100 100"><use href="#heart" /></svg>
+            </div>
+            <div class="card center">
+              A<svg viewBox="0 0 100 100"><use href="#spade" /></svg
+              ><svg viewBox="0 0 100 100">
+                <use href="#spade" />
+                <path fill="white" d="M50 28 66 50 50 72 34 50Z" />
+              </svg>
+            </div>
+            <div class="counter">
+              <div>
+                <i></i>其余三家 <strong>79 张</strong><b>打 2</b
+                ><span>牌镜</span>
+              </div>
+              <ol>
+                <li>大王<strong>2</strong></li>
+                <li>小王<strong>2</strong></li>
+                <li>2<strong>6</strong></li>
+                <li>A<strong>5</strong></li>
+                <li>K<strong>4</strong></li>
+                <li>Q<strong>6</strong></li>
+                <li>J<strong>6</strong></li>
+                <li>10<strong>6</strong></li>
+                <li>9<strong>6</strong></li>
+                <li>8<strong>6</strong></li>
+                <li>7<strong>6</strong></li>
+                <li>6<strong>6</strong></li>
+                <li>5<strong>6</strong></li>
+                <li>4<strong>6</strong></li>
+                <li>3<strong>6</strong></li>
+              </ol>
+            </div>
+          </div>
+        </section>
+      </div>
+      <section id="tour" class="wrap">
+        <h2>跟着一局牌，看看怎么用</h2>
+        <div class="steps">
+          <div class="choices">
+            <button aria-pressed="true" aria-controls="screen">
+              <strong>查余牌</strong
+              ><span
+                >查看其余三家合计，或切回本家余牌。高亮列是级牌，问号表示花色待确认。</span
+              >
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>录手牌</strong
+              ><span
+                >进还贡后选好级牌，按花色和点数录入 27
+                张手牌。手动模式无需录屏权限。</span
+              >
+            </button>
+            <button aria-pressed="false" aria-controls="screen">
+              <strong>补漏牌</strong
+              ><span
+                >点座位补录出牌，点记录修正。自动记牌会在纠错后暂停，核对后再继续。</span
+              >
+            </button>
+          </div>
+          <a id="screen" href="site/play.png" target="_blank" rel="noopener"
+            ><img
+              src="site/play.png"
+              alt="本局示例，左家打出一对红桃 K 后三家还剩 79 张。点击查看大图"
+              width="900"
+              height="600"
+          /></a>
+        </div>
+      </section>
+      <section id="help" class="wrap">
+        <h2>常见问题</h2>
+        <div>
+          <details id="install">
+            <summary>首次安装要注意什么？</summary>
+            <p>
+              Apple 芯片 Mac 请打开 DMG，将 CardLens
+              拖入「应用程序」后启动。Windows x64 请运行
+              EXE，按向导安装。Windows 包已通过静态检查，尚未在 Windows
+              上实测安装和运行。
+            </p>
+            <p>
+              Mac 版未经 Apple 公证，Windows 版没有 Authenticode
+              签名，系统可能提示风险。请从本项目的
+              <a href="https://github.com/bujiuzhi/CardLens/releases/latest"
+                >GitHub Releases</a
+              >
+              核对来源和 SHA-256 校验值，无法确认时请停止安装。
+            </p>
+          </details>
+          <details>
+            <summary>能直接自动识别微信掼蛋吗？</summary>
+            <p>
+              目前没有内置微信模板。首次使用需在「游戏配置」选择窗口，框选本家手牌和四个出牌区，标注牌角并保存。测试识别后，核对开局手牌再开始。漏标、遮挡或画面变化都可能影响结果。
+            </p>
+          </details>
+          <details>
+            <summary>牌局画面会上传吗？</summary>
+            <p>
+              牌面识别在本机完成。保存配置时，布局和已确认的牌角模板留在本机，不保存原始截图或牌局历史。关闭主窗后程序仍在托盘运行，需要停止采集时请暂停或退出。
+            </p>
+          </details>
+          <details>
+            <summary>升级后需要重新标注吗？</summary>
+            <p>
+              应用内更新会保留已保存的配置和模板。先保存标注，结束并重置牌局，再到「版本更新」中检查并安装。更新包会在安装前校验签名。
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span>仅在允许使用记牌工具的场景下使用。</span
+      ><a href="https://github.com/bujiuzhi/CardLens/issues">反馈问题 ↗</a>
+    </footer>
+  </body>
+</html>

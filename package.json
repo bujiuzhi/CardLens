@@ -9,6 +9,7 @@
     "tauri": "tauri",
     "check": "npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "accept": "cargo build --locked --manifest-path src-tauri/Cargo.toml --example match && node tools/accept.mjs",
+    "accept:site": "node tools/accept-site.mjs",
     "accept:desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --example desktop --features tauri/custom-protocol",
     "accept:macos": "bash tools/accept-macos.sh",
     "accept:upgrade": "npm run build && python3 tools/accept-upgrade.py",
