@@ -423,3 +423,18 @@ aside {
     gap: 4px;
   }
 }
+.update-dialog .release-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 24vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--ink);
+}
+.update-dialog progress {
+  width: 100%;
+  accent-color: var(--green);
+  margin-top: 14px;
+}

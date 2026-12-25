@@ -13,3 +13,7 @@ src-tauri/gen/
 /artifacts/
 /captures/
 /backups/
+# 更新签名私钥与本机证书
+*.key
+*.pem
+*.p12

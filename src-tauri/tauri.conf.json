@@ -15,5 +15,12 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
-  "bundle": { "active": false }
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "endpoints": ["https://api.github.com/repos/bujiuzhi/CardLens/releases/latest"]
+    }
+  },
+  "bundle": { "active": false, "createUpdaterArtifacts": false }
 }

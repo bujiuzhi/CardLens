@@ -15,10 +15,44 @@ use tauri::{AppHandle, Emitter, Manager};
 pub struct Table(Mutex<Inner>);
 #[derive(Default)]
 struct Inner {
+    update: Option<UpdatePhase>,
     revision: u64,
     game: Option<Game>,
     scanner: Option<Arc<Scanner>>,
 }
+// 更新与开局共用同一把锁。网络请求期间不持锁，失败或取消后自动允许开局。
+enum UpdatePhase {
+    Download,
+    Install,
+}
+pub(crate) struct UpdateLease<'a>(&'a Mutex<Inner>);
+impl UpdateLease<'_> {
+    pub(crate) fn installing(&self) {
+        self.0.lock().unwrap().update = Some(UpdatePhase::Install);
+    }
+}
+impl Drop for UpdateLease<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().update = None;
+    }
+}
+impl Table {
+    pub fn installing(&self) -> bool {
+        matches!(self.0.lock().unwrap().update, Some(UpdatePhase::Install))
+    }
+    pub(crate) fn begin_update(&self) -> Result<UpdateLease<'_>, String> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.game.is_some() {
+            return Err("请先结束并重置本局，再更新。".into());
+        }
+        if inner.update.is_some() {
+            return Err("更新正在进行，请勿重复安装。".into());
+        }
+        inner.update = Some(UpdatePhase::Download);
+        Ok(UpdateLease(&self.0))
+    }
+}
+
 struct Scanner {
     source: String,
     config: Profile,
@@ -231,6 +265,9 @@ pub fn pause(app: &AppHandle) {
 
 impl Inner {
     fn dispatch(&mut self, action: Action) -> Result<bool, String> {
+        if self.update.is_some() {
+            return Err("正在更新，暂时无法开始记牌。".into());
+        }
         let mut start = false;
         match action {
             Action::Start {
@@ -303,4 +340,35 @@ pub fn replay(actions: Vec<Action>) -> Result<Snapshot, String> {
         inner.revision += 1;
     }
     Ok(inner.snapshot())
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn update_and_game_exclude_each_other() {
+        let table = Table::default();
+        let start = || Action::Start {
+            hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                .try_into()
+                .unwrap(),
+            level: 2,
+            source: None,
+            profile: None,
+        };
+        let lease = table.begin_update().unwrap();
+        assert!(table.begin_update().is_err());
+        assert!(table.0.lock().unwrap().dispatch(start()).is_err());
+        assert!(!table.installing());
+        lease.installing();
+        assert!(table.installing());
+        drop(lease);
+        assert!(!table.installing());
+        table.0.lock().unwrap().dispatch(start()).unwrap();
+        assert!(table.begin_update().is_err());
+        table.0.lock().unwrap().dispatch(Action::Pause).unwrap();
+        assert!(table.begin_update().is_err());
+        table.0.lock().unwrap().dispatch(Action::Reset).unwrap();
+        assert!(table.begin_update().is_ok());
+    }
 }

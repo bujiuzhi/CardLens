@@ -22,9 +22,17 @@
 
 ## 版本更新
 
-桌面端启动时及运行期间每 24 小时查询 GitHub 正式发行版。顶栏「版本更新」可关闭自动检查或手动重试。检测到新版后点击「查看发行页」进入浏览器，不自动下载或安装。关闭联网检查不影响本机识别。
+桌面端默认启动时和每 24 小时检查 [GitHub 正式发行版](https://github.com/bujiuzhi/CardLens/releases)。可关闭自动检查，或从「版本更新」手动检查。发现新版本后可查看说明、稍后更新或立即更新。牌局进行中或暂停时须等本局结束并重置，未保存的标注和手牌草稿不会随重启恢复。
 
-客户端读取 [CardLens Releases](https://github.com/bujiuzhi/CardLens/releases) 的最新正式发行版。标签使用 `v主版本.次版本.修订号`，构建版本来自 `src-tauri/Cargo.toml`。仅推送提交或标签不会触发提醒，需有对应 GitHub 正式发行版。macOS 可在启用自动检查后执行 `CARDLENS_TEST_UPDATE=1 npm run accept:desktop` 单独验证启动查询，不采集屏幕。
+支持升级的安装版会下载对应系统和架构的包，校验签名和版本，成功后安装并重启。保留已保存的配置、模板和偏好。下载或校验失败可重试。若没有匹配的签名包，可从发行页查看详情。macOS 请从本机可写的应用目录启动，勿直接从磁盘映像运行。仅支持跳转发行页的旧客户端需手动安装首个支持一键升级的版本。
+
+### 制作更新包
+
+日常开发无需执行以下步骤。首次发版前用 `npm run tauri -- signer generate -w <仓库外的私钥路径>` 交互设置强密码并安全备份。后续版本沿用相同的签名身份和应用标识 `com.bujiuzhi.cardlens`。更新包签名独立于系统的代码签名和公证。
+
+1. 保持 `package.json`、锁文件和 `src-tauri/Cargo.toml` 的版本一致并递增。通过安全的发布环境提供 `CARDLENS_UPDATE_PUBKEY_PATH`（公钥文件路径）、`TAURI_SIGNING_PRIVATE_KEY`（加密私钥路径或内容）及 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。不要把凭据写入仓库或日志。
+2. 在目标系统和架构上运行 `npm run package:update`。此命令只构建当前平台并收集产物，不安装、不上传。默认开发配置不包含发布公钥，普通调试构建无法执行安装。
+3. 核对 `artifacts/updates/v<版本>/` 下的更新包和同名 `.sig`。命名示例为 `CardLens-darwin-aarch64.app.tar.gz`、`CardLens-windows-x86_64.exe`、`CardLens-linux-x86_64.AppImage`。将已通过目标平台验收的配对文件、首次安装文件和更新说明放入同一个 GitHub Release 草稿，复核后按发布授权发布为最新正式版。标签使用 `v主版本.次版本.修订号`。仅推送提交或标签不会触发升级。
 
 ## 识别验证
 
@@ -43,22 +51,18 @@ npm ci
 npm run tauri dev
 ```
 
-开发模式使用仅绑定本机的 Vite 热更新端口 1420。桌面构建内嵌静态资源，无需本地服务。
+日常只使用 `npm run tauri dev`，复用现有开发会话，Vite 仅监听本机 1420 端口。重复启动桌面程序会唤回已有窗口。关闭主窗会留在托盘，切换开发会话前请通过「退出牌镜」结束旧进程。无需反复构建、安装或覆盖正式版。
 
-```sh
-npm run check
-npm run tauri build -- --debug --no-bundle
-```
-
-第一条检查 TypeScript、构建前端并运行 Rust 单元测试。真实窗口测试仅显式执行。第二条构建调试二进制，不生成安装包。
+`npm run check` 检查 TypeScript、构建前端并运行 Rust 单元测试，不生成安装包。以下验收各自独立运行，避免同时打开多个桌面测试应用。
 
 | 本机验收命令 | 覆盖范围 |
 | --- | --- |
 | `npx playwright install chromium --only-shell` 后执行 `npm run accept` | Chromium Headless Shell 操作前端，以标准输入调用 Rust 匹配器与手动牌账，验证开局、本局纠错、配置、设置、更新和悬浮窗布局 |
+| `npm run accept:upgrade` | macOS、Python 3.10+ 和 OpenSSL。隔离应用标识，临时 HTTPS 服务和加密测试密钥。优先读取本机 `artifacts/profile.json` 和 `captures/live2/010.png`，缺少时使用生成图案。检查重复启动、坏包拒绝、重试、升级重启、配置与模板哈希及识别结果 |
 | `npm run accept:macos` | macOS 与 Swift 工具链。限制验收进程 IP 外联，验证独立模拟窗口中的红桃 A 和方块 A、花色模板、原生悬浮窗、连续记账、来源异常、纠错与重启复用。测试数据在 artifacts/ 下隔离 |
 | `npm run accept:desktop` | 仅在允许测试并展开「掼蛋」窗口时执行。验证原生 IPC、真实窗口及连续三次裁剪，不操作游戏 |
 
-原生测试成功退出时显示步骤 5。失败时 0–4 分别对应界面、图片加载、模拟识别、窗口查找和裁剪，6–10 分别对应配置与启动、悬浮窗同步、修正、重启和来源切换。
+窗口采集测试成功退出时显示步骤 5。失败时 0–4 分别对应界面、图片加载、模拟识别、窗口查找和裁剪，6–10 分别对应配置与启动、悬浮窗同步、修正、重启和来源切换。
 
 ## 目录
 

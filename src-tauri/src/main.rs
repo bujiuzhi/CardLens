@@ -3,6 +3,10 @@ use cardlens::{capture, session, storage, updates, vision, windows};
 use tauri::Manager;
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            windows::show_main(app)
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(session::Table::default())
         .manage(windows::Keys::default())
@@ -24,6 +28,7 @@ fn main() {
             vision::recognize,
             updates::check_update,
             updates::open_release,
+            updates::install_update,
             session::table_state,
             session::table_action,
             storage::profiles,
@@ -32,6 +37,16 @@ fn main() {
             windows::shortcut,
             windows::counter
         ])
-        .run(tauri::generate_context!())
-        .expect("无法启动牌镜");
+        .build(tauri::generate_context!())
+        .expect("无法启动牌镜")
+        .run(|app, event| {
+            // 下载中退出不会改动安装目录。替换应用时只接受更新器发起的重启。
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code != Some(tauri::RESTART_EXIT_CODE)
+                    && app.state::<session::Table>().installing()
+                {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

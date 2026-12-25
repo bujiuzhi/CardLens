@@ -333,7 +333,11 @@ function App() {
           ))}
         </nav>
         <div className="spacer" />
-        <Updates />
+        <Updates
+          inGame={!!table.game}
+          working={locked || table.pending || !!pending}
+          draft={hand.some(Boolean) || !!frame}
+        />
       </header>
       <input
         type="file"

@@ -32,7 +32,7 @@ try {
   await page.exposeFunction("checkUpdate", () => {
     checks++;
     if (!reply) throw Error("offline");
-    return { current: "0.1.0", result: reply };
+    return { current: "0.1.0", result: reply, notes: "保留游戏配置和识别模板" };
   });
   await page.exposeFunction("openRelease", () => {
     opened++;
@@ -99,6 +99,10 @@ try {
   await btn("检查更新").click();
   await page.getByText("发现新版本 v0.2.0").waitFor();
   assert.equal(opened, 0);
+  await page.getByText("保留游戏配置和识别模板", { exact: true }).waitFor();
+  await btn("稍后更新").click();
+  await btn("有新版本").click();
+  assert(await btn("立即更新").isEnabled());
   await btn("查看发行页 ↗").click();
   await page.getByLabel("自动检查更新").uncheck();
   await page.keyboard.press("Escape");
@@ -360,7 +364,15 @@ try {
     }),
   );
   await overlay.close();
+  const blockedUpdate = async () => {
+    await btn("有新版本").click();
+    assert(await btn("立即更新").isDisabled());
+    await page.getByText(/本局结束并重置/).waitFor();
+    await btn("稍后更新").click();
+  };
+  await blockedUpdate();
   await btn("暂停").click();
+  await blockedUpdate();
   await btn("核对后继续").click();
   await btn("本家余牌 · 26").click();
   assert.equal(
@@ -397,6 +409,9 @@ try {
   await total(79);
   await btn("重置").click();
   await btn("确认重置").click();
+  await btn("有新版本").click();
+  assert(await btn("立即更新").isEnabled());
+  await btn("稍后更新").click();
   await page.getByText("本家手牌　0 / 27").waitFor();
   console.log(
     "开局、三家余牌、补录、修正、撤销、暂停、记录、设置、重置与跨断点通过",

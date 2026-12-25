@@ -10,7 +10,9 @@
     "check": "npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "accept": "cargo build --locked --manifest-path src-tauri/Cargo.toml --example match && node tools/accept.mjs",
     "accept:desktop": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml --example desktop --features tauri/custom-protocol",
-    "accept:macos": "bash tools/accept-macos.sh"
+    "accept:macos": "bash tools/accept-macos.sh",
+    "accept:upgrade": "npm run build && python3 tools/accept-upgrade.py",
+    "package:update": "node tools/package-update.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
