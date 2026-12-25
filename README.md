@@ -6,11 +6,18 @@
 
 ## 当前状态
 
-第二阶段支持 macOS 四人掼蛋单局记牌，可手动录入，也能用自标注的模板持续识别窗口或单屏选区。当前没有内置微信牌面模板。macOS 已用一局微信经典场的实拍画面做过模板回放，独立整局准确率和 Windows 兼容性尚未验证。
+第二阶段支持 macOS 四人掼蛋单局记牌，可手动录入，也能用自标注的模板持续识别窗口或单屏选区。当前没有内置微信牌面模板。macOS 已用一局微信经典场的实拍画面做过模板回放，独立整局准确率尚未验证。Windows x64 安装包已通过静态检查和更新验签，未在 Windows 上实测安装、运行或升级。
 
 ## 安装
 
-Apple 芯片 Mac 请从 [GitHub Releases](https://github.com/bujiuzhi/CardLens/releases) 下载对应版本的 DMG，打开后把 CardLens 拖入「应用程序」。已安装支持一键升级的版本时，直接使用「版本更新」。无需手动处理更新归档或签名文件。未公证版本首次打开可能被系统阻止，请以发行说明为准。
+从 [GitHub Releases](https://github.com/bujiuzhi/CardLens/releases/latest) 选择对应的安装包。
+
+| 平台 | 首次安装 |
+| --- | --- |
+| macOS Apple Silicon | 下载 DMG，打开后把 CardLens 拖入「应用程序」 |
+| Windows x64 | 下载 [CardLens-windows-x86_64.exe](https://github.com/bujiuzhi/CardLens/releases/latest/download/CardLens-windows-x86_64.exe)，运行安装向导 |
+
+已安装支持一键升级的版本时，直接使用「版本更新」。无需手动处理更新归档或签名文件。Tauri 更新签名用于校验应用内更新。v0.1.1 的 Windows 安装包未使用 Authenticode 签名，Mac 应用未经 Apple 公证，首次安装或打开时可能出现系统安全提示。
 
 ## 开始记牌
 
@@ -30,19 +37,27 @@ Apple 芯片 Mac 请从 [GitHub Releases](https://github.com/bujiuzhi/CardLens/r
 
 支持升级的安装版会下载对应系统和架构的包，校验签名和版本，成功后安装并重启。保留已保存的配置、模板和偏好。下载或校验失败可重试。若没有匹配的签名包，可从发行页查看详情。macOS 请从本机可写的应用目录启动，勿直接从磁盘映像运行。仅支持跳转发行页的旧客户端需手动安装首个支持一键升级的版本。
 
-### 发布 Apple 芯片 Mac 版本
+### 本机双端发布
 
 日常开发只用 `npm run tauri dev`。发版使用本机工具链、登录钥匙串和已登录的 GitHub CLI，不安装到「应用程序」，不启动云端构建。
 
-1. 同步递增 npm 与 Cargo 清单和锁文件版本，运行 `npm run check` 和 `npm run accept`。把更新说明写入 `artifacts/updates/v<版本>/notes.md`，写明系统要求和公证状态。核对并按授权提交推送。
-2. 有公开发布授权后运行 `npm run release:mac -- --publish`。命令默认取 /Applications/CardLens.app 的临时副本试升级。若旧版在其他位置，追加 `--previous /路径/CardLens.app`。命令生成或复核当前版本的 DMG、更新归档、签名和 SHA-256 清单。先上传草稿，确认本机提交对应远端 main，核对草稿说明和全部附件名称、大小、摘要，再发布为 Latest 并回读标签与附件。缺少 Apple 签名身份时使用本机签名，须在说明中标明未公证。
+Windows x64 由 Mac 使用 cargo-xwin 交叉编译。首次准备运行以下命令，工具和 SDK 缓存放在忽略提交的 `artifacts/toolchain/`。
+
+```sh
+brew install nsis llvm lld sevenzip
+rustup target add x86_64-pc-windows-msvc
+python3 -m pip install --target artifacts/toolchain/xwin cargo-xwin==0.25.0
+```
+
+1. 同步递增 npm 与 Cargo 清单和锁文件版本，运行 `npm run check` 和 `npm run accept`。把更新说明写入 `artifacts/updates/v<版本>/notes.md`，写明两端系统要求、更新签名、Apple 公证、Windows Authenticode 和实测状态。核对并按授权提交推送。
+2. 有公开发布授权后运行 `npm run release -- --publish`。命令默认取 /Applications/CardLens.app 的临时副本试升级。若旧版在其他位置，追加 `--previous /路径/CardLens.app`。命令按顺序生成或复核 Mac DMG 和更新归档、Windows NSIS 安装包、两端签名与各自的 SHA-256 清单。Windows 包解压后核对主程序架构及构建内容，同时验证 NSIS 长度和 CRC。先上传草稿，确认本机提交对应远端 main，核对草稿说明和全部附件名称、大小、摘要，再发布为 Latest 并回读标签与附件。缺少 Apple 签名身份时使用本机签名，须在说明中标明未公证。
 3. 上一版本在单独的临时目录中启动，使用「版本更新」完成真实下载、安装与重启。核对版本、进程数、程序摘要、配置和模板。首次发布没有历史包时，使用注入相同公钥的上一版本验收。只推送源码或标签不会触发客户端更新。
 
-只在本机核验运行 `npm run release:mac`，只上传草稿追加 `-- --draft`。同版本重试复用已验签的候选包，源码变化需要重新生成候选。未通过核验的草稿不得设为 Latest。其他平台没有纳入这条发布命令。
+仅本机构建和核验双端用 `npm run release`，只上传草稿追加 `-- --draft`。单端检查可用 `npm run release:mac` 或 `npm run release:windows`。仅在相同提交上重试时复用已验签的候选包，源码变化需要重新生成候选。未通过核验的草稿不得设为 Latest。Windows 默认仅静态验收，原生运行与升级需在 Windows 上另行验证。
 
 ### 更新签名身份
 
-- 保持标识 `com.bujiuzhi.cardlens` 和 `src-tauri/tauri.conf.json` 中的公钥不变。发布机已初始化，后续签名无需手工填写密码。更新签名和 Apple 公证各自独立。
+- 保持标识 `com.bujiuzhi.cardlens` 和 `src-tauri/tauri.conf.json` 中的公钥不变。发布机已初始化，后续签名无需手工填写密码。首次使用 Windows 签名助手时可能需要在钥匙串中授权。更新签名和 Apple 公证各自独立。
 - 加密私钥在发布机 `~/.tauri/cardlens/updater.key`，随机口令由 macOS 登录钥匙串的「CardLens 更新签名」保管。请分别安全备份和验证恢复能力。仅复制密钥文件不足以恢复签名。更换发布机应迁移既有身份，禁止直接生成替代密钥。
 - `tools/init-release-key.py` 仅用于尚未建立签名身份的首次初始化，拒绝覆盖已有目录或钥匙串条目。私钥、口令和备份不能进入仓库、日志、上传目录。其他受控构建环境可通过 Tauri 的签名环境变量提供同一加密私钥和密码。
 

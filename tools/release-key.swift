@@ -25,7 +25,8 @@ if args == ["init"] {
 }
 guard args.count == 3, args[0] == "sign",
       args[1].range(of: #"^\d+\.\d+\.\d+$"#, options:.regularExpression) != nil,
-      args[2].hasSuffix(".app.tar.gz") else {fail("需要正式版本号和 macOS 更新包")}
+      (args[2].hasSuffix(".app.tar.gz") || URL(fileURLWithPath:args[2]).lastPathComponent == "CardLens-windows-x86_64.exe")
+else {fail("需要正式版本号和牌镜更新包")}
 query[kSecReturnData as String] = true
 var result: CFTypeRef?
 let status = SecItemCopyMatching(query as CFDictionary, &result)

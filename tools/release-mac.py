@@ -1,4 +1,4 @@
-"""Apple 芯片本机发版。首次构建后按版本复用已验签的归档，不在上传失败后重复打包。"""
+"""Apple 芯片 Mac 本机串行构建并发布桌面客户端。首次构建后按版本复用已验签的归档，不在上传失败后重复打包。"""
 
 import argparse
 import hashlib
@@ -8,6 +8,8 @@ import plistlib
 import subprocess
 import tempfile
 from pathlib import Path
+
+from windows_package import prepare_windows
 
 repo = "bujiuzhi/CardLens"
 version = json.loads(Path("package.json").read_text())["version"]
@@ -158,15 +160,30 @@ def main():
     mode.add_argument("--draft", action="store_true")
     mode.add_argument("--publish", action="store_true")
     options.add_argument("--previous", type=Path, help="较早的 CardLens.app，仅读取")
+    platforms = options.add_mutually_exclusive_group()
+    platforms.add_argument(
+        "--both", action="store_true", help="串行构建 Mac 和 Windows 并核验两端"
+    )
+    platforms.add_argument(
+        "--windows-only", action="store_true", help="只生成并校验 Windows 包，不上传"
+    )
     args = options.parse_args()
     check(
         read("uname", "-m") == "arm64" and read("uname") == "Darwin",
         "仅支持 Apple 芯片 Mac",
     )
+    if args.windows_only:
+        check(not (args.publish or args.draft), "Windows 单端命令仅供本机验收")
+        prepare_windows(directory, version)
+        return
     previous = args.previous or Path("/Applications/CardLens.app")
     if args.draft or args.publish or args.previous:
         check(previous.is_dir(), "请用 --previous 指定上个版本的应用")
     prepare(previous if previous.is_dir() else None)
+    # 两端共用 dist。Mac 完成后再运行 cargo-xwin，Windows 安装包本身兼作升级包。
+    files = [dmg, archive, signature, sums]
+    if args.both:
+        files.extend(prepare_windows(directory, version))
     if not (args.publish or args.draft):
         return
     check(not read("git", "status", "--porcelain"), "请先提交并推送当前版本")
@@ -175,7 +192,6 @@ def main():
         read("gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha") == commit,
         "远端 main 与本地版本不一致",
     )
-    files = [dmg, archive, signature, sums]
     notes = directory / "notes.md"
     check(
         notes.is_file() and notes.read_text().strip(),
@@ -194,7 +210,8 @@ def main():
             "--target",
             commit,
             "--title",
-            f"牌镜 {tag} · macOS Apple Silicon",
+            f"牌镜 {tag} · macOS Apple Silicon"
+            + (" / Windows x64" if args.both else ""),
             "--notes-file",
             notes,
             *files,
