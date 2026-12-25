@@ -10,7 +10,7 @@
 
 | 平台 | 安装包 | 首次安装 |
 | --- | --- | --- |
-| macOS，Apple M 系列芯片 | [下载 DMG](https://github.com/bujiuzhi/CardLens/releases/download/v0.1.4/CardLens_0.1.4_aarch64.dmg) | 打开镜像，将 CardLens 拖入「应用程序」。识别窗口时按系统提示授权录屏 |
+| macOS，Apple M 系列芯片 | [下载 DMG](https://github.com/bujiuzhi/CardLens/releases/download/v0.1.5/CardLens_0.1.5_aarch64.dmg) | 打开镜像，将 CardLens 拖入「应用程序」。识别窗口时按系统提示授权录屏 |
 | Windows x64 | [下载 EXE](https://github.com/bujiuzhi/CardLens/releases/latest/download/CardLens-windows-x86_64.exe) | 运行安装向导。此包同时用于应用内更新 |
 
 已安装的用户可在结束本局后点击右上角的更新图标。应用会校验更新签名，保留已保存的配置与模板。首次安装无需下载归档、签名或校验文件。
