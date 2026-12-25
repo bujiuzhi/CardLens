@@ -196,9 +196,22 @@ function App() {
       config?.regions ??
       (keep ? regions : suggestedLayout(target?.name, items[0]));
     const samples = config?.templates ?? (keep ? templates : []);
-    const found = samples.length
-      ? await recognize(items[0].url, zones, samples)
-      : undefined;
+    let found = await recognize(items[0].url, zones, samples);
+    // 初次选窗可能正逢发牌动画。仅空结果补拍一次，避免连续采集或合并跨帧牌面。
+    if (
+      !found.length &&
+      target?.key.startsWith("w-") &&
+      target.name.includes("掼蛋") &&
+      !config &&
+      !keep &&
+      area.w === 1 &&
+      area.h === 1 &&
+      !table.game
+    ) {
+      await wait(650);
+      items[0] = await snapshot(target.key, area, [first.width, first.height]);
+      found = await recognize(items[0].url, zones, samples);
+    }
     const base = config ?? (keep ? binding.current : undefined);
     const modified =
       !!base &&
@@ -216,20 +229,18 @@ function App() {
     feedback("");
     if (!keep) setManual(false);
     magnify(1);
-    show(found ? { 0: found } : {});
+    show({ 0: found });
     go(1);
     return found;
   }
   async function refreshResult(zones: Rect[], samples: Template[]) {
-    const found = samples.length
-      ? await recognize(frame.url, zones, samples)
-      : undefined;
+    const found = await recognize(frame.url, zones, samples);
     calibrate(zones);
     save(samples);
     setActiveName("");
     setDirty(true);
     feedback("");
-    show(found ? { [index]: found } : {});
+    show({ [index]: found });
   }
   const replacing = dirty && edit === "table" && !reuse;
   function confirm(again = false) {
@@ -327,11 +338,9 @@ function App() {
         i++
       ) {
         seek(i);
-        if (templates.length) {
-          const found = await recognize(frames[i].url, regions, templates);
-          if (stop.current) break;
-          show((prev) => ({ ...prev, [i]: found }));
-        }
+        const found = await recognize(frames[i].url, regions, templates);
+        if (stop.current) break;
+        show((prev) => ({ ...prev, [i]: found }));
         if (all) await wait(350);
       }
     });
@@ -379,15 +388,15 @@ function App() {
         repeat ? undefined : config,
         repeat,
       );
-      if (!table.game && found?.some((h) => h.region === 0)) review(found);
+      if (!table.game && found.some((h) => h.region === 0)) review(found);
     } else if (
       !config &&
-      !frames.length &&
-      !namesSaved.length &&
+      !dirty &&
       picture.width >= 120 &&
       picture.height >= 90
     ) {
-      await applyFrames([picture], target, full);
+      const found = await applyFrames([picture], target, full);
+      if (!table.game && found.some((h) => h.region === 0)) review(found);
     } else prepare([picture], target, config);
   }
   function selectSource(s: Source) {
@@ -433,7 +442,7 @@ function App() {
       choice
         ? choice.templates.length
           ? "已预选同尺寸配置，确认后识别首帧。"
-          : "已预选布局，还需标注牌角。"
+          : "已预选布局，将使用免标注识别。"
         : "",
     );
   }
@@ -556,7 +565,7 @@ function App() {
             </div>
           </h3>
           <p>
-            请在当前桌面展开目标窗口。固定屏幕区域请保持单屏，移动后重新框选。
+            优先选「掼蛋」窗口。经典场可直接识别点数与花色。选择屏幕时需确认范围。
           </p>
           {error && <p role="alert">{error}</p>}
           {namesSaved.length > 0 && (
@@ -568,7 +577,7 @@ function App() {
                   aria-pressed={quick === n}
                   onClick={() => setQuick(n)}
                 >
-                  {n || "重新框选"}
+                  {n || "免标注识别"}
                 </button>
               ))}
             </div>
@@ -632,7 +641,9 @@ function App() {
             <div className="setup-tools">
               {source && profile ? (
                 <>
-                  <small title={source.name}>已连接 · {source.name}</small>
+                  <small title={source.name}>
+                    {templates.length ? "已连接" : "免标注"} · {source.name}
+                  </small>
                   <button
                     disabled={locked}
                     onClick={() =>
@@ -645,7 +656,7 @@ function App() {
                       )
                     }
                   >
-                    {templates.length ? "重新识别" : "刷新画面"}
+                    重新识别
                   </button>
                 </>
               ) : namesSaved.length ? (
@@ -696,7 +707,9 @@ function App() {
               {manageButton}
             </div>
             {!namesSaved.length && (
-              <p>确认牌桌区域和模板后可保存配置，下次直接选择窗口。</p>
+              <p>
+                微信掼蛋经典场可直接选窗识别。其他皮肤可另存区域和牌角模板。
+              </p>
             )}
             {namesSaved.map((name) => (
               <button
@@ -753,12 +766,21 @@ function App() {
                         config.rect,
                         config.size,
                       );
-                      const found = templates.length
-                        ? await recognize(fresh.url, regions, templates)
-                        : undefined;
+                      const found = await recognize(
+                        fresh.url,
+                        regions,
+                        templates,
+                      );
                       setFrames([fresh]);
                       seek(0);
-                      show(found ? { 0: found } : {});
+                      show({ 0: found });
+                      if (
+                        !table.game &&
+                        !templates.length &&
+                        !hand.some(Boolean) &&
+                        found.some((h) => h.region === 0)
+                      )
+                        review(found);
                     })
                   }
                 >
@@ -817,7 +839,11 @@ function App() {
                       className="hit"
                       key={i}
                       style={style(hit.rect)}
-                      title={hit.label + " · 匹配分 " + hit.score}
+                      title={
+                        hit.score
+                          ? hit.label + " · 匹配分 " + hit.score
+                          : hit.label + " · 免标注识别"
+                      }
                     >
                       {hit.label}
                     </div>
@@ -882,15 +908,13 @@ function App() {
                     </>
                   )}
                   <div className="spacer" />
-                  {templates.length > 0 && (
-                    <button
-                      className="primary"
-                      disabled={locked || !templates.length}
-                      onClick={() => test(false)}
-                    >
-                      测试识别
-                    </button>
-                  )}
+                  <button
+                    className="primary"
+                    disabled={locked}
+                    onClick={() => test(false)}
+                  >
+                    测试识别
+                  </button>
                 </>
               )}
             </div>
@@ -1128,7 +1152,8 @@ function App() {
                   (table.game.paused &&
                   source &&
                   profile &&
-                  templates.some((t) => t.scope !== "hand") ? (
+                  ((!templates.length && !!hits?.length) ||
+                    templates.some((t) => t.scope !== "hand")) ? (
                     <button
                       className="wide primary"
                       disabled={locked || table.pending}
@@ -1146,7 +1171,9 @@ function App() {
                       应用到暂停的牌局
                     </button>
                   ) : table.game.paused ? (
-                    <p>选择窗口并添加出牌模板后，可应用到本局。</p>
+                    <p>
+                      选择窗口并识别到牌面，或添加出牌模板后，可应用到本局。
+                    </p>
                   ) : (
                     <button
                       className="wide"
@@ -1165,22 +1192,14 @@ function App() {
                   <small className="profile-note">配置 · {activeName}</small>
                 )}
                 {!templates.length && (
-                  <button
-                    className="wide primary"
-                    disabled={locked}
-                    onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
-                  >
-                    ＋ 标注牌角
-                  </button>
+                  <small className="profile-note">
+                    免标注识别 · 微信掼蛋经典场
+                  </small>
                 )}
                 <h3>
                   识别区域{" "}
                   <small role="status">
-                    {hits
-                      ? "匹配 " + hits.length + " 张"
-                      : templates.length
-                        ? "待测试"
-                        : "待标注"}
+                    {hits ? "匹配 " + hits.length + " 张" : "待识别"}
                   </small>
                 </h3>
                 {hits && (
@@ -1189,13 +1208,13 @@ function App() {
                     {hits.some((h) => h.region === 0)
                       ? "点区域可校准"
                       : hits.length
-                        ? "仅匹配出牌，请检查手牌区或补录。"
-                        : "未匹配，请检查遮挡、尺寸与模板"}
+                        ? "仅匹配出牌，请在开局发牌后刷新。"
+                        : "未匹配。请在发牌后刷新，或检查遮挡与牌桌范围。"}
                   </small>
                 )}
                 {!templates.length && (
                   <p>
-                    核对五个区域，位置不对再点选调整。框出一张牌的点数与花色，标注后自动查找同类牌。
+                    请核对五区位置。其他皮肤可标注牌角，添加后将切换到自定义模板。
                   </p>
                 )}
                 {regions.map((r, i) => (
@@ -1253,15 +1272,13 @@ function App() {
                     </button>
                   ))}
                 </div>
-                {templates.length > 0 && (
-                  <button
-                    className="wide"
-                    disabled={locked || templates.length >= 120}
-                    onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
-                  >
-                    ＋ 标注牌角
-                  </button>
-                )}
+                <button
+                  className="wide"
+                  disabled={locked || templates.length >= 120}
+                  onClick={() => begin("corner", { x: 0, y: 0, w: 0, h: 0 })}
+                >
+                  ＋ 标注牌角
+                </button>
                 <form
                   className="save-profile"
                   onSubmit={(e) => {

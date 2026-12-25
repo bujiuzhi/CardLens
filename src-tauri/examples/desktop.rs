@@ -15,6 +15,10 @@ fn finish(app: tauri::AppHandle, step: u8) {
     println!("WebView 测试结束，步骤 {step}");
     app.exit(if step == 5 { 0 } else { 1 });
 }
+#[tauri::command]
+fn classic_report(rows: Vec<String>) {
+    println!("手牌、本家、左家、对家、右家 {rows:?}");
+}
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -28,11 +32,16 @@ fn main() {
             session::table_state, session::table_action,windows::counter,windows::shortcut,overlay_seen,
             storage::storage_info, storage::change_profile, storage::open_data,
             storage::profiles, storage::save_profile, storage::load_profile,
-            finish
+            classic_report, finish
         ])
         .on_page_load(|webview, event| {
             if event.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
+            }
+            if webview.label()=="main" && std::env::var_os("CARDLENS_CLASSIC").is_some(){
+                assert!(std::env::var_os("CARDLENS_ACCEPT_ROOT").is_some());
+                webview.eval(include_str!("../../tools/accept-classic.js")).unwrap();
+                return
             }
             if webview.label()=="main" && std::env::var_os("CARDLENS_STORAGE_TEST").is_some(){
                 assert!(std::env::var_os("CARDLENS_ACCEPT_ROOT").is_some());

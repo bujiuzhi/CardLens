@@ -354,8 +354,36 @@ pub fn replay(actions: Vec<Action>) -> Result<Snapshot, String> {
 }
 
 #[cfg(test)]
-mod update_tests {
+mod tests {
     use super::*;
+    #[test]
+    fn empty_templates_bind_live_with_caution() {
+        let full = vision::Rect {
+            x: 0.,
+            y: 0.,
+            w: 1.,
+            h: 1.,
+        };
+        let mut table = Inner::default();
+        let action = Action::Start {
+            hand: vec![0, 0, 8, 8, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                .try_into()
+                .unwrap(),
+            level: 2,
+            source: Some("w-test".into()),
+            profile: Some(Box::new(Profile {
+                name: String::new(),
+                size: [1800, 1100],
+                rect: full,
+                regions: [full; 5],
+                templates: vec![],
+            })),
+        };
+        assert!(table.dispatch(action).unwrap());
+        let game = table.game.unwrap();
+        assert!(game.live && game.limited);
+        assert!(table.scanner.unwrap().patterns.is_empty());
+    }
     #[test]
     fn update_and_game_exclude_each_other() {
         let table = Table::default();

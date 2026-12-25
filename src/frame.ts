@@ -98,7 +98,7 @@ export function suggestedLayout(
   frame: Frame,
 ): Rect[] {
   if (
-    !title?.includes("掼蛋") ||
+    (title && !title.includes("掼蛋")) ||
     Math.abs(frame.width / frame.height - 18 / 11) > 0.04
   )
     return layout;

@@ -3,16 +3,20 @@ set -eu
 mkdir -p artifacts
 npm run build
 cargo build --locked --manifest-path src-tauri/Cargo.toml --example desktop --features tauri/custom-protocol
-swiftc tools/fixture.swift -o artifacts/fixture
-artifacts/fixture &
-fixture=$!
-trap 'kill "$fixture" 2>/dev/null || true' EXIT
-sleep 1
 export CARDLENS_ACCEPT_ROOT="$(mktemp -d "$PWD/artifacts/accept.XXXXXX")"
 # 只限制验收子进程的 IP 外联，不修改系统网络设置。
 run_offline() {
   /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))' src-tauri/target/debug/examples/desktop
 }
+if [ "${1:-}" = "--classic" ]; then
+  CARDLENS_CLASSIC=1 run_offline
+  exit
+fi
+swiftc tools/fixture.swift -o artifacts/fixture
+artifacts/fixture &
+fixture=$!
+trap 'kill "$fixture" 2>/dev/null || true' EXIT
+sleep 1
 CARDLENS_FIXTURE_PID=$fixture run_offline
 CARDLENS_FIXTURE_PID=$fixture CARDLENS_REOPEN=1 run_offline
 # 在本次临时库中模拟进程写到一半退出，验证下次启动只清理登记过的文件。

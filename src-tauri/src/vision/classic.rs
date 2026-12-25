@@ -1,0 +1,308 @@
+// 微信掼蛋经典牌角：手牌的花色在点数右方，出牌在下方。
+// 只分析当前帧的笔画与几何关系，不读取配置库、训练图或系统字体。
+use super::{Hit, Rect};
+use image::RgbImage;
+
+#[derive(Debug)]
+struct Ink {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    red: bool,
+    density: f32,
+    cells: [[f32; 3]; 5],
+    shoulder: f32,
+}
+impl Ink {
+    fn cx(&self) -> f32 {
+        self.x as f32 + self.w as f32 * 0.5
+    }
+    fn cy(&self) -> f32 {
+        self.y as f32 + self.h as f32 * 0.5
+    }
+    fn ratio(&self) -> f32 {
+        self.w as f32 / self.h as f32
+    }
+    fn rank(&self) -> Option<&'static str> {
+        if !(0.46..0.99).contains(&self.ratio()) || !(0.27..0.69).contains(&self.density) {
+            return None;
+        }
+        let [top, high, mid, low, base] = self.cells;
+        // 按上下横画、两侧竖画、腰部开口分组，拒绝不符合结构的杂字。
+        if self.ratio() > 0.74 && high[0] > 0.43 && high[2] < 0.37 && mid[1] > 0.45 {
+            return Some("K");
+        }
+        if self.ratio() > 0.74 && top[0] < 0.26 && top[2] < 0.28 && high[1] > 0.52 {
+            return Some("A");
+        }
+        if top[0] > 0.55 && top[2] > 0.55 && low[1] > 0.57 && base[2] < 0.30 {
+            return Some("7");
+        }
+        if base[0] > 0.62 && base[1] > 0.58 && base[2] > 0.6 && mid[0] < 0.30 {
+            return Some("2");
+        }
+        if top[0] < 0.26 && top[1] > 0.36 {
+            if mid[0] < 0.2 && low[0] < 0.25 && base[0] > 0.42 {
+                return Some("J");
+            }
+            if low[1] > 0.38 && low[2] > 0.4 && base[0] < 0.28 {
+                return Some("4");
+            }
+        }
+        if high[0] > 0.48 && low[0] > 0.42 {
+            if high[2] < 0.46 && mid[0] > 0.6 && low[2] > 0.5 {
+                return Some("6");
+            }
+            if mid[1] > 0.48 && mid[0] < 0.75 {
+                return Some("8");
+            }
+            if mid[2] > 0.41 && high[2] > 0.4 && low[1] > 0.35 && base[0] < 0.42 {
+                return Some("Q");
+            }
+        }
+        if high[0] > 0.55 && high[2] > 0.4 && low[0] < 0.43 && low[2] > 0.56 {
+            return Some("9");
+        }
+        if low[2] > 0.55 && high[0] < 0.5 {
+            if high[2] < 0.25 && top[1] > 0.49 && mid[0] > 0.24 {
+                return Some("5");
+            }
+            if mid[0] < 0.24 && mid[1] > 0.4 && high[2] > 0.4 {
+                return Some("3");
+            }
+        }
+        None
+    }
+    fn suit(&self) -> Option<&'static str> {
+        // 经典场的星形标记遮住了原花色，只记录可见点数。
+        if self.red
+            && (0.99..1.17).contains(&self.ratio())
+            && (0.15..0.32).contains(&self.density)
+            && self.cells[2][1] < 0.25
+            && self.cells[4][1] > 0.25
+            && self.cells[0][0] + self.cells[0][2] < 0.33
+        {
+            return Some("");
+        }
+        if !(0.8..1.27).contains(&self.ratio()) || !(0.4..0.83).contains(&self.density) {
+            return None;
+        }
+        let [top, upper, middle, lower, bottom] = self.cells;
+        if middle[1] < 0.7 || bottom[1] < 0.32 {
+            return None;
+        }
+        if self.red {
+            if top[0] + top[2] > 0.8 && upper[0] > 0.7 && lower[1] > 0.7 {
+                return Some("♥");
+            }
+            if top[0] + top[2] < 0.45 && lower[0] + lower[2] < 1.25 && middle[0] + middle[2] > 1.15
+            {
+                return Some("♦");
+            }
+        } else if lower[0] + lower[2] > 1.42 && bottom[0] + bottom[2] < 1.13 {
+            if self.shoulder < 0.57 {
+                return Some("♣");
+            }
+            if self.shoulder > 0.62 {
+                return Some("♠");
+            }
+        }
+        None
+    }
+}
+
+// 在识别区内做八连通分割。哨兵边缘避免逐点越界检查，巨型背景不参与分类。
+fn components(img: &RgbImage, area: Rect, unit: f32, dim: bool) -> Result<Vec<Ink>, String> {
+    let (x, y, w, h) = area.pixels(img.width(), img.height())?;
+    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+    let stride = w + 2;
+    let (green, blue, black) = if dim { (65, 70, 60) } else { (115, 130, 112) };
+    let mut mask = vec![0u8; stride * (h + 2)];
+    for row in 0..h {
+        let offset = ((y + row) * img.width() as usize + x) * 3;
+        for (i, p) in img.as_raw()[offset..offset + w * 3]
+            .chunks_exact(3)
+            .enumerate()
+        {
+            if p[1] < green && p[2] < blue && (p[0] < black || p[0] as i32 - p[1] as i32 > 29) {
+                mask[(row + 1) * stride + 1 + i] = 1;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut queue = Vec::new();
+    for seed in stride + 1..(h + 1) * stride {
+        if mask[seed] == 0 {
+            continue;
+        }
+        mask[seed] = 0;
+        queue.clear();
+        queue.push(seed);
+        let (mut l, mut t, mut r, mut b) = (stride, h + 1, 0usize, 0usize);
+        let mut pos = 0;
+        while pos < queue.len() {
+            let i = queue[pos];
+            pos += 1;
+            // 超出最大牌角尺寸的背景只需遍历，丢弃已经处理的队列前缀。
+            if pos >= 16384
+                && ((r.saturating_sub(l) as f32) > 75. * unit
+                    || (b.saturating_sub(t) as f32) > 72. * unit)
+            {
+                queue.drain(..pos);
+                pos = 0;
+            }
+            l = l.min(i % stride);
+            r = r.max(i % stride);
+            t = t.min(i / stride);
+            b = b.max(i / stride);
+            for j in [
+                i - stride - 1,
+                i - stride,
+                i - stride + 1,
+                i - 1,
+                i + 1,
+                i + stride - 1,
+                i + stride,
+                i + stride + 1,
+            ] {
+                if mask[j] != 0 {
+                    mask[j] = 0;
+                    queue.push(j);
+                }
+            }
+        }
+        let (cw, ch) = (r - l + 1, b - t + 1);
+        if !(12.0..75.0).contains(&(cw as f32 / unit))
+            || !(16.0..72.0).contains(&(ch as f32 / unit))
+        {
+            continue;
+        }
+        let mut red = 0;
+        let mut cells = [[0.; 3]; 5];
+        let mut shoulder = 0;
+        for &i in &queue {
+            let (u, v) = (i % stride - l, i / stride - t);
+            cells[v * 5 / ch][u * 3 / cw] += 1.;
+            if v * 4 >= ch && v * 8 < ch * 3 {
+                shoulder += 1;
+            }
+            let p = img.get_pixel((x + l + u - 1) as u32, (y + t + v - 1) as u32);
+            if p[0] as i32 - p[1] as i32 > 24 {
+                red += 1
+            }
+        }
+        for (i, row) in cells.iter_mut().enumerate() {
+            let rows = ((i + 1) * ch).div_ceil(5) - (i * ch).div_ceil(5);
+            for (j, value) in row.iter_mut().enumerate() {
+                let cols = ((j + 1) * cw).div_ceil(3) - (j * cw).div_ceil(3);
+                *value /= (cols * rows) as f32;
+            }
+        }
+        out.push(Ink {
+            x: x + l - 1,
+            y: y + t - 1,
+            w: cw,
+            h: ch,
+            red: red * 2 > queue.len(),
+            cells,
+            density: queue.len() as f32 / (cw * ch) as f32,
+            shoulder: shoulder as f32 / (cw * ((ch * 3).div_ceil(8) - ch.div_ceil(4))) as f32,
+        });
+        if out.len() > 512 {
+            return Err("画面过于复杂，请缩小选区".into());
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn read(img: &RgbImage, zones: &[Rect], skip: usize) -> Result<Vec<Hit>, String> {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    if w < 540. || h < 270. {
+        return Ok(Vec::new());
+    }
+    let unit = w / 1800.;
+    let mut hits = vec![];
+    for (region, zone) in zones.iter().enumerate().skip(skip) {
+        let hand = region == 0;
+        // 托管、结算遮罩会把整块牌面压暗。只在未匹配时再尝试暗色阈值。
+        for dim in [false, true] {
+            let start = hits.len();
+            let parts = components(img, *zone, unit, dim)?;
+            let emit = |hits: &mut Vec<Hit>, label: String, a: &Ink, b: &Ink| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                hits.push(Hit {
+                    label,
+                    region,
+                    score: 0,
+                    rect: Rect {
+                        x: x as f64 / w as f64,
+                        y: y as f64 / h as f64,
+                        w: ((a.x + a.w).max(b.x + b.w) - x) as f64 / w as f64,
+                        h: ((a.y + a.h).max(b.y + b.h) - y) as f64 / h as f64,
+                    },
+                });
+            };
+            for a in &parts {
+                let height = a.h as f32 / unit;
+                // 大小王有纵排 JOKER，至少核对 J、O、K 三行，避免把普通 J 当王。
+                let line = if hand { 33. } else { 25. };
+                if (height - line).abs() < line * 0.15 && a.rank() == Some("J") {
+                    let below = |n: f32| {
+                        parts.iter().find(|p| {
+                            p.red == a.red
+                                && (p.cx() - a.cx()).abs() < line * unit * 0.22
+                                && ((p.cy() - a.cy()) / unit - line * 1.09 * n).abs() < line * 0.18
+                                && (p.h as f32 / unit - line).abs() < line * 0.2
+                        })
+                    };
+                    if let (Some(o), Some(k)) = (below(1.), below(2.)) {
+                        if o.ratio() > 0.67 && k.ratio() > 0.66 {
+                            emit(&mut hits, if a.red { "大王" } else { "小王" }.into(), a, k)
+                        }
+                    }
+                }
+                if !(if hand { 44.0..64.0 } else { 38.0..57.0 }).contains(&height) {
+                    continue;
+                }
+                let ten = parts.iter().find(|p| {
+                    p.red == a.red
+                        && (p.cy() - a.cy()).abs() < 4. * unit
+                        && p.ratio() < 0.47
+                        && (p.h.abs_diff(a.h) as f32) < 5. * unit
+                        && ((a.x as f32 - p.x as f32) / unit - 16.).abs() < 5.
+                        && a.ratio() < 0.64
+                });
+                let Some(rank) = (if ten.is_some() { Some("10") } else { a.rank() }) else {
+                    continue;
+                };
+                let left = ten.unwrap_or(a);
+                for b in &parts {
+                    let (dx, dy) = ((b.cx() - a.cx()) / unit, (b.cy() - a.cy()) / unit);
+                    if a.red != b.red {
+                        continue;
+                    }
+                    let aligned = if hand {
+                        (35.0..61.0).contains(&dx)
+                            && dy.abs() < 9.
+                            && (28.0..43.0).contains(&(b.h as f32 / unit))
+                    } else {
+                        (dx + if ten.is_some() { 7. } else { 0. }).abs() < 6.
+                            && (36.0..56.0).contains(&dy)
+                            && (19.0..32.0).contains(&(b.h as f32 / unit))
+                    };
+                    if aligned {
+                        if let Some(s) = b.suit() {
+                            emit(&mut hits, format!("{s}{rank}"), left, b);
+                            break;
+                        }
+                    }
+                }
+            }
+            if hits.len() > start {
+                break;
+            }
+        }
+    }
+    Ok(hits)
+}

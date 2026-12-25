@@ -1,3 +1,4 @@
+mod classic;
 use base64::prelude::*;
 use image::{
     imageops::{resize, FilterType},
@@ -255,7 +256,7 @@ pub async fn recognize(
     regions: Vec<Rect>,
     templates: Vec<Template>,
 ) -> Result<Vec<Hit>, String> {
-    if regions.len() != 5 || templates.is_empty() || templates.len() > 120 {
+    if regions.len() != 5 || templates.len() > 120 {
         return Err("请检查区域或模板数量".into());
     }
     let frame = decode(&url, 8192)?;
@@ -265,8 +266,8 @@ pub async fn recognize(
 
 pub type Patterns = Vec<(String, RgbImage, Scope)>;
 pub fn compile(templates: &[Template]) -> Result<Patterns, String> {
-    if templates.is_empty() || templates.len() > 120 {
-        return Err("请先标注牌角".into());
+    if templates.len() > 120 {
+        return Err("模板不能超过 120 个".into());
     }
     let mut result = vec![];
     for template in templates {
@@ -298,6 +299,9 @@ pub fn detect(
     patterns: &Patterns,
     skip: usize,
 ) -> Result<Vec<Hit>, String> {
+    if patterns.is_empty() {
+        return classic::read(frame, regions, skip).map(suppress);
+    }
     let mut hits = vec![];
     for (i, rect) in regions.iter().enumerate().skip(skip) {
         let area = Area::new(frame, i, *rect)?;

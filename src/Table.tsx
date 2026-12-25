@@ -393,8 +393,11 @@ export function Opening({
   setManual: (v: boolean) => void;
   busy: boolean;
 }) {
+  const builtin = profile?.templates.length === 0;
   const canScan =
-    !!source && !!profile?.templates.some((t) => t.scope !== "hand");
+    !!source &&
+    ((builtin && !!hits?.length) ||
+      !!profile?.templates.some((t) => t.scope !== "hand"));
   const scan = canScan && !manual;
   const [remove, minus] = useState(false);
   const labels = new Set(
@@ -495,13 +498,15 @@ export function Opening({
           )}
           {hits && !hits.some((h) => h.region === 0) && (
             <p className="caution">
-              未识别到手牌，请检查遮挡与模板，或手动录入。
+              未识别到手牌，请检查遮挡与识别区域，或手动录入。
             </p>
           )}
         </div>
         {source && !canScan && (
           <small className="setup-note">
-            缺少出牌模板，可手动记牌或在游戏配置中标注。
+            {builtin
+              ? "未检测到牌面，请重新识别或手动记牌。"
+              : "缺少出牌模板，可手动记牌或在游戏配置中标注。"}
           </small>
         )}
         {scan && (observed || incomplete || source.startsWith("m-")) && (
@@ -509,7 +514,11 @@ export function Opening({
             {source.startsWith("m-") && (
               <span>请将牌镜和悬浮窗移出采集区。</span>
             )}
-            {incomplete && <span>出牌模板不全，可能漏牌，请核对并补录。</span>}
+            {builtin ? (
+              <span>免标注识别可能漏牌，请核对点数与花色。</span>
+            ) : (
+              incomplete && <span>出牌模板不全，可能漏牌，请核对并补录。</span>
+            )}
             {observed && (
               <label>
                 <input
@@ -821,7 +830,7 @@ export function Running({
     ? "已暂停 · 记录待核对"
     : g.live
       ? g.limited
-        ? "模板不全 · 仅供核对"
+        ? "自动识别 · 请核对"
         : "自动识别"
       : "手动记牌";
   const title = (

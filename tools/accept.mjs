@@ -517,6 +517,46 @@ try {
   await btn("确认替换").click();
   await page.getByText("本家手牌　2 / 27").waitFor();
   console.log("首次连接、单击取框、连续标注、自动识别、原图对照及草稿保护通过");
+  // 用几何笔画造两张相邻的方块 7 和一个孤立点数，走空配置选窗路径。
+  await page.reload();
+  await page.locator(".setup-panel").waitFor();
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1800;
+    canvas.height = 1100;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 1800, 1100);
+    let blank = canvas.toDataURL();
+    ctx.fillStyle = "#cc2828";
+    for (const x of [300, 402, 504]) {
+      ctx.save();
+      ctx.translate(x, 760);
+      ctx.fill(new Path2D("M0 0H34V9L18 52H8L24 9H0Z"));
+      if (x !== 504) ctx.fill(new Path2D("M65 8L82 26L65 44L48 26Z"));
+      ctx.restore();
+    }
+    const host = window.__TAURI_INTERNALS__;
+    const invoke = host.invoke;
+    host.invoke = (cmd, args) => {
+      if (cmd === "sources")
+        return Promise.resolve([{ key: "w-classic", name: "掼蛋" }]);
+      if (cmd === "snapshot") {
+        const frame = blank || canvas.toDataURL();
+        blank = "";
+        return Promise.resolve(frame);
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await btn("选择窗口或屏幕").click();
+  await btn("掼蛋").click();
+  await page.getByText("本家手牌　2 / 27").waitFor();
+  assert(await page.getByLabel("持续识别四家出牌").isChecked());
+  assert(await btn("确认并自动记牌").isDisabled());
+  await btn("配置牌桌").click();
+  assert.deepEqual(await page.locator(".hit").allTextContents(), ["♦7", "♦7"]);
+  console.log("免标注选窗、花色、重复牌、孤立笔画过滤、开局保护通过");
   assert.deepEqual(errors, []);
   console.log(
     "模拟序列通过：2、0、1、3 张 A，校准取消、微调、确认、标注、回放、逐帧和窄窗通过",
